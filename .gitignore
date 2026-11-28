@@ -1,0 +1,17 @@
+node_modules/
+.next/
+out/
+.vercel/
+*.tsbuildinfo
+next-env.d.ts
+
+# Secrets: never commit. Paste them into Vercel -> Settings -> Environment Variables instead.
+.env
+.env.*
+!.env.example
+VERCEL_ENV_IMPORT.env
+
+# Local database inspection and upgrade scripts
+check-migration-table.mjs
+inspect-*.mjs
+upgrade-playnora-db.mjs
