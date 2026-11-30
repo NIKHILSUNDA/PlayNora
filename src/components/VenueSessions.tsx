@@ -27,6 +27,8 @@ function SessionCard({ s, tab, now, i, onJoin }: { s: GameSession; tab: Tab; now
   const img = s.image || (SPORTS.find((x) => x.name === s.sport)?.image ?? "");
   const pct = s.joined / s.total;
   const left = s.total - s.joined;
+  // The admin can hide the winning prize per game; hidden means the whole prize block is not rendered.
+  const showPrize = s.showPrize !== false;
   return (
     <article className={`vn-card relative ${live ? "vn-live-card" : ""}`} style={{ animationDelay: `${i * 90}ms` }} aria-label={`${s.title} – ${live ? "live now" : "upcoming"}`}>
       <div className={`overflow-hidden rounded-2xl border bg-[#1e0e37]/80 backdrop-blur-sm ${live ? "border-white/25" : "border-white/15"}`}>
@@ -65,15 +67,15 @@ function SessionCard({ s, tab, now, i, onJoin }: { s: GameSession; tab: Tab; now
             </div>
           </div>
 
-          <div className="mt-4 grid grid-cols-2 gap-2">
+          <div className={`mt-4 grid gap-2 ${showPrize ? "grid-cols-2" : "grid-cols-1"}`}>
             <div className="rounded-xl border border-white/10 bg-white/[.06] p-2.5">
               <p className="inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] font-bold uppercase tracking-wide text-white/55"><Wallet size={12} aria-hidden="true" /> Entry fee</p>
               <p className="mt-0.5 text-base font-extrabold">{inr(s.fee)}<span className="text-[11px] font-semibold text-white/55"> /player</span></p>
             </div>
-            <div className="rounded-xl border border-brand/30 bg-brand/10 p-2.5">
+            {showPrize && <div className="rounded-xl border border-brand/30 bg-brand/10 p-2.5">
               <p className="inline-flex items-center gap-1.5 whitespace-nowrap text-[10px] font-bold uppercase tracking-wide text-brand"><Trophy size={12} className={live ? "vn-trophy" : ""} aria-hidden="true" /> Winning prize</p>
               <p className="mt-0.5 text-base font-extrabold text-brand">{inr(s.prize)}</p>
-            </div>
+            </div>}
           </div>
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-t border-white/10 pt-3 text-xs font-semibold text-white/80">

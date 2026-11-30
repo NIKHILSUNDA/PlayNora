@@ -38,7 +38,7 @@ export default function VenuesPage() {
   const dlg = pending && ({
     reject: { title: "Reject venue submission", message: `Reject “${pending.venue.name}”? The submitter will see your reason.`, label: "Reject venue", danger: true, reason: { label: "Reason for rejection", required: true } },
     deactivate: { title: "Deactivate venue", message: `“${pending.venue.name}” will be hidden and can no longer be booked. Existing bookings are not affected.`, label: "Deactivate", danger: true, reason: undefined },
-    delete: { title: "Delete venue permanently", message: `This permanently deletes “${pending.venue.name}”. Venues with booking history should be deactivated instead.`, label: "Delete permanently", danger: true, reason: undefined },
+    delete: { title: "Delete venue permanently", message: `This permanently deletes “${pending.venue.name}”. Venues with captured payments, refunds due or payments still processing cannot be deleted; deactivate those instead.`, label: "Delete permanently", danger: true, reason: undefined },
   })[pending.kind];
 
   const cols: Column<AdminVenue>[] = [

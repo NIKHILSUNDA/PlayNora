@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, Clock, ImagePlus, Loader2, Pencil, Plus, Trash2, Trophy, Users, Wallet } from "lucide-react";
 import ConfirmDialog from "@/components/admin/ui/ConfirmDialog";
-import Field from "@/components/admin/ui/Field";
+import Field, { Toggle } from "@/components/admin/ui/Field";
 import Modal from "@/components/admin/ui/Modal";
 import { useToast } from "@/components/admin/ui/Toast";
 import { fmtDate, inr, toDateStr } from "@/lib/format";
@@ -14,9 +14,9 @@ type Errors = Partial<Record<"title" | "sport" | "date" | "time" | "entryFee" | 
 
 const blank = (sport: string): GameInput => ({
   sport, title: "", level: "All levels", description: "", image: "", phase: "UPCOMING", date: toDateStr(new Date()),
-  startTime: "18:00", endTime: "19:00", totalSpots: 10, entryFee: 0, prize: 0,
+  startTime: "18:00", endTime: "19:00", totalSpots: 10, entryFee: 0, prize: 0, showPrize: true,
 });
-const fromGame = (g: AdminGame): GameInput => ({ sport: g.sport, title: g.title, level: g.level, description: g.description, image: g.image, phase: g.phase, date: g.date, startTime: g.startTime, endTime: g.endTime, totalSpots: g.total, entryFee: g.fee, prize: g.prize });
+const fromGame = (g: AdminGame): GameInput => ({ sport: g.sport, title: g.title, level: g.level, description: g.description, image: g.image, phase: g.phase, date: g.date, startTime: g.startTime, endTime: g.endTime, totalSpots: g.total, entryFee: g.fee, prize: g.prize, showPrize: g.showPrize });
 
 function validate(f: GameInput, booked: number): Errors {
   const e: Errors = {};
@@ -93,6 +93,10 @@ function GameForm({ venue, game, onCancel, onSaved }: { venue: AdminVenue; game:
         <Field label="Entry fee per player (₹)" error={errors.entryFee}><input type="number" min={0} step={50} className="adm-input" value={f.entryFee || ""} onChange={(e) => set("entryFee", Number(e.target.value))} /></Field>
         <Field label="Winning prize (₹)" error={errors.prize}><input type="number" min={0} step={100} className="adm-input" value={f.prize || ""} onChange={(e) => set("prize", Number(e.target.value))} placeholder="0 = no prize" /></Field>
         <Field label="Number of members (spots)" hint={game && game.joined > 0 ? `${game.joined} already booked` : undefined} error={errors.totalSpots}><input type="number" min={1} max={200} className="adm-input" value={f.totalSpots || ""} onChange={(e) => set("totalSpots", Number(e.target.value))} /></Field>
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[.03] px-3 py-2.5 sm:self-end">
+          <div><p className="text-xs font-bold text-white/80">Show winning prize to players</p><p className="text-xs text-white/45">{f.showPrize ? "Shown on the venue page" : "Hidden from players"}</p></div>
+          <Toggle checked={f.showPrize} onChange={(v) => set("showPrize", v)} label="Show winning prize to players" />
+        </div>
 
         <div className="sm:col-span-2"><Field label="Short description (optional)"><textarea rows={2} maxLength={300} className="adm-input" value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="Format, rules, what to bring…" /></Field></div>
 
@@ -133,7 +137,7 @@ export default function VenueGamesModal({ venue, onClose }: { venue: AdminVenue 
     if (!removing) return;
     const r = await gamesApi.cancel(removing.id);
     if (r.error) { toast.error(r.error); return; }
-    toast.success("Game removed"); setRemoving(null); void load();
+    toast.success(removing.ended ? "Game deleted" : "Game removed"); setRemoving(null); void load();
   };
 
   if (!venue) return null;
@@ -170,19 +174,19 @@ export default function VenueGamesModal({ venue, onClose }: { venue: AdminVenue 
                       <span className="inline-flex items-center gap-1"><Clock size={12} aria-hidden="true" />{g.startTime} – {g.endTime}</span>
                       <span className="inline-flex items-center gap-1"><Users size={12} aria-hidden="true" />{g.joined} / {g.total}</span>
                       <span className="inline-flex items-center gap-1"><Wallet size={12} aria-hidden="true" />{inr(g.fee)}</span>
-                      <span className="inline-flex items-center gap-1"><Trophy size={12} aria-hidden="true" />{inr(g.prize)}</span>
+                      <span className="inline-flex items-center gap-1"><Trophy size={12} aria-hidden="true" />{inr(g.prize)}{!g.showPrize && <span className="text-white/45"> · hidden</span>}</span>
                     </p>
                   </div>
                   <div className="flex gap-1">
                     <button className="adm-icon-btn" title="Edit game" aria-label={`Edit ${g.title}`} onClick={() => setEditing(g)}><Pencil size={16} /></button>
-                    <button className="adm-icon-btn hover:!text-red-300" title="Remove game" aria-label={`Remove ${g.title}`} onClick={() => setRemoving(g)}><Trash2 size={16} /></button>
+                    <button className="adm-icon-btn hover:!text-red-300" title={g.ended ? "Delete game" : "Remove game"} aria-label={`${g.ended ? "Delete" : "Remove"} ${g.title}`} onClick={() => setRemoving(g)}><Trash2 size={16} /></button>
                   </div>
                 </li>))}
             </ul>
           </div>
         )}
       </Modal>
-      <ConfirmDialog open={!!removing} title="Remove game" message={`Remove “${removing?.title ?? ""}” from the venue page? Games that players have already joined cannot be removed until those bookings are cancelled and refunded.`} confirmLabel="Remove game" danger onConfirm={cancelGame} onClose={() => setRemoving(null)} />
+      <ConfirmDialog open={!!removing} title={removing?.ended ? "Delete ended game" : "Remove game"} message={removing?.ended ? `Delete “${removing.title}”? This game has ended, so it can be deleted whatever the payment status of its players. Their bookings and payments are kept in the records.` : `Remove “${removing?.title ?? ""}” from the venue page? Games that players have already joined cannot be removed until those bookings are cancelled and refunded.`} confirmLabel={removing?.ended ? "Delete game" : "Remove game"} danger onConfirm={cancelGame} onClose={() => setRemoving(null)} />
     </>
   );
 }

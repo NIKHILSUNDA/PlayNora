@@ -5,6 +5,7 @@ import { ApiError } from "../http";
 import { isAllowedImageUrl } from "../storage";
 import { istInstant } from "../time";
 import { refund } from "../payments/refund";
+import { blocksOf, deletionTx, lockForDeletion, removeBookings, summariseBlocks } from "./deletion";
 import { getBooking, getTransaction, getUser, getVenue } from "./query";
 import { PHONE_RULE } from "../validate";
 import { AMENITY_NAMES } from "@/lib/amenities";
@@ -177,14 +178,22 @@ export async function setVenueStatus(actor: string, id: number, statusName: stri
   });
   return getVenue(id);
 }
+/**
+ * Deletes a venue only when no booking of it carries money that must be kept or is still being processed (see deletion.ts).
+ * Eligible bookings (unpaid pending / expired, or cancelled with no payment) are removed together with their never-paid
+ * payment attempts and the venue's games, in one transaction.
+ */
 export async function deleteVenue(actor: string, id: number) {
-  await tx(async (c) => {
+  await deletionTx(async (c) => {
     const v = await one<{ name: string }>("select name from venues where id = $1 for update", [id], c);
     if (!v) throw new ApiError("NOT_FOUND", "Venue not found");
-    if (await one("select 1 from bookings where venue_id = $1 limit 1", [id], c)) throw new ApiError("CONFLICT", "This venue has bookings. Deactivate it instead of deleting it.");
-    await exec("delete from game_sessions where venue_id = $1", [id], c); // none has bookings (checked above)
-    await exec("delete from venues where id = $1", [id], c);
-    await audit(actor, "VENUE_DELETED", "VENUE", String(id), v.name, c);
+    const loaded = await lockForDeletion(c, { venueId: id });
+    const blocks = blocksOf(loaded);
+    if (blocks.length) throw new ApiError("CONFLICT", summariseBlocks(blocks, "venue"));
+    const removed = await removeBookings(c, loaded);
+    await exec("delete from game_sessions where venue_id = $1", [id], c); // every booking of these games was removed above
+    await exec("delete from venues where id = $1", [id], c); // slots, images, sports and prices cascade
+    await audit(actor, "VENUE_DELETED", "VENUE", String(id), JSON.stringify({ name: v.name, bookingsRemoved: removed.bookings, paymentOrdersRemoved: removed.orderIds }), c);
   });
 }
 
@@ -220,6 +229,95 @@ export async function refundTransaction(actor: string, paymentId: string) {
   await refund(paymentId);
   await audit(actor, "PAYMENT_REFUNDED", "PAYMENT", paymentId, null);
   return getTransaction(paymentId);
+}
+
+/** Permanently deletes a booking that never carried money (pending / expired / cancelled without a payment obligation). */
+export async function deleteBooking(actor: string, bookingId: string) {
+  await deletionTx(async (c) => {
+    const loaded = await lockForDeletion(c, { bookingId });
+    const b = loaded.bookings[0];
+    if (!b) throw new ApiError("NOT_FOUND", "Booking not found");
+    const blocks = blocksOf(loaded);
+    if (blocks.length) throw new ApiError("CONFLICT", blocks[0].block.message);
+    const removed = await removeBookings(c, loaded);
+    await audit(actor, "BOOKING_DELETED", "BOOKING", bookingId, JSON.stringify({ reference: b.reference, status: b.status, paymentOrdersRemoved: removed.orderIds }), c);
+  });
+}
+
+// ---------------- manual payment status ----------------
+export const paymentStatusSchema = z.object({
+  status: z.string({ required_error: "Status is required" }).min(1, "Status is required"),
+  reason: z.string({ required_error: "A reason is required" }).trim().min(5, "Give a reason (at least 5 characters)").max(255),
+  reference: z.string().trim().max(100, "Reference is too long").optional().nullable(),
+  /** The admin's explicit statement that the money really reached the customer; required for REFUNDED. */
+  moneyVerified: z.boolean().optional(),
+});
+
+/**
+ * Manually reconciles the refund status of a payment. This only records what the admin has verified; it never talks to
+ * Razorpay and never invents a gateway refund id: manual refunds keep refund_id empty and carry refund_mode = 'MANUAL'.
+ *   REFUND_REQUIRED -> REFUNDED          the refund was returned outside the gateway flow (admin verified)
+ *   REFUNDED (manual) -> REFUND_REQUIRED undo a mistaken reconcile
+ *   CAPTURED -> REFUND_REQUIRED          money must go back, but only once the booking is no longer confirmed
+ * Every change is written to payment_status_history and the audit log.
+ */
+export async function setPaymentStatus(actor: string, paymentId: string, in_: z.infer<typeof paymentStatusSchema>) {
+  const raw = in_.status.trim().toUpperCase();
+  const to = raw === "REFUND_DUE" ? "REFUND_REQUIRED" : raw;
+  if (to !== "REFUND_REQUIRED" && to !== "REFUNDED") throw new ApiError("VALIDATION_FAILED", "Status must be REFUND_REQUIRED (Refund due) or REFUNDED");
+  const reference = (in_.reference ?? "").trim() || null;
+  await tx(async (c) => {
+    const p = await one<{ status: string; provider_payment_id: string | null; refund_id: string | null; refund_mode: string | null; refund_started_at: Date | null; booking_status: string }>(
+      `select p.status, p.provider_payment_id, p.refund_id, p.refund_mode, p.refund_started_at, b.status as booking_status
+         from payments p join bookings b on b.id = p.booking_id where p.id = $1 for update of p`, [paymentId], c);
+    if (!p) throw new ApiError("NOT_FOUND", "Transaction not found");
+    if (p.status === to) throw new ApiError("CONFLICT", `This payment is already ${to === "REFUNDED" ? "refunded" : "marked refund due"}`);
+    if (p.refund_started_at && p.refund_started_at.getTime() > Date.now() - 120_000) throw new ApiError("CONFLICT", "A gateway refund for this payment is in progress. Wait for it to finish before changing the status.");
+
+    if (to === "REFUNDED") {
+      if (p.status !== "REFUND_REQUIRED" || !p.provider_payment_id) throw new ApiError("CONFLICT", "Only a captured payment that is marked Refund due can be marked refunded");
+      if (!in_.moneyVerified) throw new ApiError("VALIDATION_FAILED", "Confirm that you verified the money was returned to the customer", { moneyVerified: "Confirmation is required" });
+      // refund_id (the gateway's id) stays empty on purpose: this refund did not go through the gateway flow.
+      await exec(`update payments set status = 'REFUNDED', refund_mode = 'MANUAL', refund_reference = $2, refund_amount = amount, refunded_at = now(),
+                    refund_started_at = null, updated_at = now() where id = $1`, [paymentId, reference], c);
+    } else if (p.status === "REFUNDED") {
+      if (p.refund_mode !== "MANUAL" || p.refund_id) throw new ApiError("CONFLICT", "This refund was issued through Razorpay and cannot be reverted");
+      await exec(`update payments set status = 'REFUND_REQUIRED', refund_mode = null, refund_reference = null, refund_amount = null, refunded_at = null, updated_at = now() where id = $1`, [paymentId], c);
+    } else if (p.status === "CAPTURED") {
+      if (p.booking_status === "CONFIRMED") throw new ApiError("CONFLICT", "The booking is still confirmed. Cancel the booking instead; that marks the payment Refund due automatically.");
+      await exec("update payments set status = 'REFUND_REQUIRED', failure_reason = $2, updated_at = now() where id = $1", [paymentId, `Marked refund due by admin: ${in_.reason}`.slice(0, 255)], c);
+    } else {
+      throw new ApiError("CONFLICT", "No money was captured for this payment, so there is nothing to refund");
+    }
+    await exec("insert into payment_status_history (payment_id, from_status, to_status, source, reason, reference, actor_id) values ($1,$2,$3,'MANUAL',$4,$5,$6)",
+      [paymentId, p.status, to, in_.reason, reference, actor], c);
+    await audit(actor, `PAYMENT_MANUAL_${to}`, "PAYMENT", paymentId, JSON.stringify({ from: p.status, to, reason: in_.reason, reference }), c);
+  });
+  return getTransaction(paymentId);
+}
+
+// ---------------- user deletion ----------------
+/**
+ * Permanently deletes a customer account. Blocked for admins / protected accounts, for yourself, for anyone with a confirmed
+ * or in-progress booking, and for anyone whose history includes captured, refund-due, refunded or processing payments (that
+ * history must be kept, so such users should be blocked instead). Otherwise the user's lapsed / cancelled bookings and their
+ * never-paid payment attempts are removed with them; refresh and reset tokens cascade.
+ */
+export async function deleteUser(actor: string, userId: string) {
+  await deletionTx(async (c) => {
+    const u = await one<{ id: string; email: string; full_name: string; role: string }>("select id, email, full_name, role from users where id = $1 for update", [userId], c);
+    if (!u) throw new ApiError("NOT_FOUND", "User not found");
+    if (u.id === actor) throw new ApiError("BAD_REQUEST", "You cannot delete your own account");
+    if (u.role !== "USER") throw new ApiError("FORBIDDEN", "Administrator and system accounts are protected and cannot be deleted");
+    const loaded = await lockForDeletion(c, { userId });
+    const active = loaded.bookings.filter((b) => b.status === "CONFIRMED" || (b.status === "PENDING_PAYMENT" && b.hold_expires_at.getTime() > Date.now()));
+    if (active.length) throw new ApiError("CONFLICT", `${u.full_name} has ${active.length} active ${active.length === 1 ? "booking" : "bookings"} (confirmed or awaiting payment). Cancel or delete them first.`);
+    const blocks = blocksOf(loaded);
+    if (blocks.length) throw new ApiError("CONFLICT", summariseBlocks(blocks, "user", "Their payment history must be kept, so block the account instead."));
+    const removed = await removeBookings(c, loaded);
+    await exec("delete from users where id = $1", [userId], c); // refresh_tokens and password_reset_tokens cascade
+    await audit(actor, "USER_DELETED", "USER", userId, JSON.stringify({ email: u.email, name: u.full_name, bookingsRemoved: removed.bookings, paymentOrdersRemoved: removed.orderIds }), c);
+  });
 }
 
 // ---------------- sports ----------------

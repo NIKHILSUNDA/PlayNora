@@ -28,11 +28,11 @@ export type VenueInput = Pick<AdminVenue, "name" | "location" | "description" | 
 export type GamePhase = "LIVE" | "UPCOMING";
 export interface AdminGame {
   id: number; venueId: string; sport: string; title: string; level: string; description: string; image: string; phase: GamePhase;
-  joined: number; total: number; fee: number; prize: number; date: string; startTime: string; endTime: string; status: string; ended: boolean;
+  joined: number; total: number; fee: number; prize: number; showPrize: boolean; date: string; startTime: string; endTime: string; status: string; ended: boolean;
 }
-export type GameInput = Pick<AdminGame, "sport" | "title" | "level" | "description" | "image" | "phase" | "date" | "startTime" | "endTime"> & { totalSpots: number; entryFee: number; prize: number };
+export type GameInput = Pick<AdminGame, "sport" | "title" | "level" | "description" | "image" | "phase" | "date" | "startTime" | "endTime"> & { totalSpots: number; entryFee: number; prize: number; showPrize: boolean };
 
-export type BookingStatus = "PENDING" | "CONFIRMED" | "COMPLETED" | "CANCELLED";
+export type BookingStatus = "PENDING" | "CONFIRMED" | "COMPLETED" | "CANCELLED" | "EXPIRED";
 export type PaymentStatus = "PAID" | "PENDING" | "FAILED" | "REFUNDED" | "REFUND_DUE";
 export interface AdminBooking {
   id: string; reference: string; userId: string; userName: string; userEmail: string;
@@ -47,6 +47,10 @@ export interface Transaction {
   amount: number; currency: "INR"; method: PaymentMethod; status: TransactionStatus;
   razorpayOrderId: string; razorpayPaymentId: string | null;
   refundId: string | null; refundAmount: number | null; failureReason: string | null; createdAt: string;
+  /** GATEWAY = refunded through Razorpay; MANUAL = reconciled by an admin (no gateway refund id exists). */
+  refundMode?: "GATEWAY" | "MANUAL" | null; refundReference?: string | null;
+  /** Manual status changes, newest first (only on the single-transaction endpoint). */
+  statusHistory?: { from: string; to: string; reason: string; reference: string | null; at: string; by: string }[];
 }
 interface Tally { count: number; amount: number }
 export interface TransactionSummary { success: Tally; pending: Tally; failed: Tally; refunded: Tally; refundDue: Tally }

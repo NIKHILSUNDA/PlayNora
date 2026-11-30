@@ -6,7 +6,7 @@ import { requireAdmin } from "@/server/auth/guard";
 import { cancelSession } from "@/server/sessions";
 
 export const POST = route(async (req, { params }: { params: { id: string } }) => {
-  await requireAdmin(req);
-  await cancelSession(intParam(params.id));
+  const admin = await requireAdmin(req);
+  await cancelSession(intParam(params.id), admin.id);
   return ok(null);
 });

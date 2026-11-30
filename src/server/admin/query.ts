@@ -90,6 +90,7 @@ export const transactionDto = (r: any) => ({
   id: r.id, bookingId: r.booking_id, bookingRef: r.booking_ref, userName: r.user_name, userEmail: r.user_email, amount: r.amount,
   currency: r.currency, method: r.method, status: r.status, razorpayOrderId: r.razorpay_order_id, razorpayPaymentId: r.razorpay_payment_id,
   refundId: r.refund_id, refundAmount: r.refund_amount, failureReason: r.failure_reason, createdAt: iso(r.created_at)!,
+  refundMode: r.refund_mode ?? null, refundReference: r.refund_reference ?? null,
 });
 
 // ---------------- queries ----------------
@@ -125,16 +126,17 @@ export async function getVenue(id: number) {
 export function listBookings(q: URLSearchParams) {
   const p = listParams(q); const w = new Where();
   w.search(p.search, ["reference", "user_name", "user_email", "venue_name"]);
-  const st = upper(filter(p, "status")); if (st) w.push("status = ?", st);
+  // Abandoned checkouts (EXPIRED) only appear when asked for, so the default list is what it always was.
+  const st = upper(filter(p, "status")); if (st) w.push("status = ?", st); else w.push("status <> 'EXPIRED'");
   const pay = upper(filter(p, "payment")); if (pay) w.push("payment_status = ?", pay);
   w.token("sport", filter(p, "sport"), ", ");
   const from = parseDate(p.get("from")); const to = parseDate(p.get("to"));
   if (from) w.push("booking_date >= ?::date", from);
   if (to) w.push("booking_date <= ?::date", to);
-  return page("admin_booking_view", w, p, { reference: "reference", date: "booking_date", amount: "amount", createdAt: "created_at" }, "booking_date", bookingDto);
+  return page("admin_booking_list_view", w, p, { reference: "reference", date: "booking_date", amount: "amount", createdAt: "created_at" }, "booking_date", bookingDto);
 }
 export async function getBooking(id: string) {
-  const r = await one("select * from admin_booking_view where id = $1", [id]);
+  const r = await one("select * from admin_booking_list_view where id = $1", [id]);
   if (!r) throw new ApiError("NOT_FOUND", "Booking not found");
   return bookingDto(r);
 }
@@ -153,7 +155,13 @@ export function listTransactions(q: URLSearchParams) {
 export async function getTransaction(id: string) {
   const r = await one("select * from admin_transaction_view where id = $1", [id]);
   if (!r) throw new ApiError("NOT_FOUND", "Transaction not found");
-  return transactionDto(r);
+  const history = await rows(
+    `select h.from_status, h.to_status, h.reason, h.reference, h.created_at, u.full_name as actor_name, u.email as actor_email
+       from payment_status_history h left join users u on u.id = h.actor_id where h.payment_id = $1 order by h.created_at desc, h.id desc`, [id]);
+  return {
+    ...transactionDto(r),
+    statusHistory: history.map((h) => ({ from: h.from_status, to: h.to_status, reason: h.reason, reference: h.reference, at: iso(h.created_at)!, by: h.actor_name ? `${h.actor_name} (${h.actor_email})` : "Unknown admin" })),
+  };
 }
 
 export async function transactionSummary() {

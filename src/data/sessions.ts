@@ -10,6 +10,8 @@ export interface GameSession {
   total: number;
   fee: number;
   prize: number;
+  /** false = the admin hid the winning prize; the page must not show it (the server also sends prize 0). */
+  showPrize: boolean;
   /** 0 = today (live), 1 = tomorrow, ... computed by the server in India time. */
   dayOffset: number;
   start: string;

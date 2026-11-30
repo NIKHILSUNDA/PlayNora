@@ -23,6 +23,8 @@ export const usersApi = {
   get: (uid: string) => http<UserAccount>(`${U.users}/${id(uid)}`),
   setStatus: (uid: string, status: AccountStatus) => http<UserAccount>(`${U.users}/${id(uid)}/status`, { method: "PATCH", body: { status } }),
   bookings: (uid: string) => http<AdminBooking[]>(`${U.users}/${id(uid)}/bookings`),
+  /** Permanent delete; the server refuses users with active bookings or payment history. */
+  remove: (uid: string) => http<null>(`${U.users}/${id(uid)}`, { method: "DELETE" }),
 };
 
 export const venuesApi = {
@@ -50,6 +52,7 @@ export const bookingsApi = {
   list: (q: ListQuery) => http<Page<AdminBooking>>(U.bookings, { query: q }),
   get: (bid: string) => http<AdminBooking>(`${U.bookings}/${id(bid)}`),
   cancel: (bid: string, reason: string) => http<AdminBooking>(`${U.bookings}/${id(bid)}/cancel`, { method: "POST", body: { reason } }),
+  remove: (bid: string) => http<null>(`${U.bookings}/${id(bid)}`, { method: "DELETE" }),
 };
 
 export const transactionsApi = {
@@ -57,6 +60,9 @@ export const transactionsApi = {
   get: (tid: string) => http<Transaction>(`${U.transactions}/${id(tid)}`),
   summary: () => http<TransactionSummary>(U.transactionSummary),
   refund: (tid: string) => http<Transaction>(`${U.transactions}/${id(tid)}/refund`, { method: "POST" }),
+  /** Manual reconcile (records an admin's verification; never calls Razorpay). */
+  setStatus: (tid: string, b: { status: "REFUND_REQUIRED" | "REFUNDED"; reason: string; reference?: string; moneyVerified?: boolean }) =>
+    http<Transaction>(`${U.transactions}/${id(tid)}/status`, { method: "PATCH", body: b }),
 };
 
 export const sportsApi = {

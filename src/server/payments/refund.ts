@@ -29,7 +29,7 @@ export async function refund(paymentId: string): Promise<void> {
     await exec("update payments set refund_started_at = null where id = $1", [paymentId]);
     throw e;
   }
-  await exec(`update payments set status = 'REFUNDED', refund_id = $2, refund_amount = amount, refunded_at = now(), refund_started_at = null, updated_at = now() where id = $1`,
+  await exec(`update payments set status = 'REFUNDED', refund_id = $2, refund_mode = 'GATEWAY', refund_amount = amount, refunded_at = now(), refund_started_at = null, updated_at = now() where id = $1`,
     [paymentId, result.id]);
   console.info(`Refunded payment ${paymentId} via Razorpay refund ${result.id}`);
 }

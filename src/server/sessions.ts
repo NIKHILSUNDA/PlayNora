@@ -13,16 +13,18 @@ import { isAllowedImageUrl } from "./storage";
 export type Phase = "LIVE" | "UPCOMING";
 export interface SessionDto {
   id: number; sport: string; title: string; level: string; description: string; image: string; phase: Phase;
-  joined: number; total: number; fee: number; prize: number; date: string; dayOffset: number; start: string; end: string;
+  joined: number; total: number; fee: number; prize: number; showPrize: boolean; date: string; dayOffset: number; start: string; end: string;
 }
 interface SessionRow {
   id: number; venue_id: number; sport_name: string; title: string; level: string; description: string; image: string; phase: Phase;
-  total_spots: number; entry_fee: number; prize: number; session_date: string; start_time: string; end_time: string; status: string;
+  total_spots: number; entry_fee: number; prize: number; show_prize: boolean; session_date: string; start_time: string; end_time: string; status: string;
 }
 
 const toDto = (s: SessionRow, joined: number, dayOffset: number): SessionDto => ({
   id: s.id, sport: s.sport_name, title: s.title, level: s.level, description: s.description, image: s.image, phase: s.phase,
-  joined, total: s.total_spots, fee: s.entry_fee, prize: s.prize, date: s.session_date, dayOffset, start: label(s.start_time), end: label(s.end_time),
+  joined, total: s.total_spots, fee: s.entry_fee,
+  // A hidden prize is not sent to the public at all (not just hidden by the page).
+  prize: s.show_prize ? s.prize : 0, showPrize: s.show_prize, date: s.session_date, dayOffset, start: label(s.start_time), end: label(s.end_time),
 });
 
 const SPOTS_TAKEN = `coalesce(sum(player_count), 0)`;
@@ -116,6 +118,8 @@ export const gameSchema = z.object({
   totalSpots: z.number({ required_error: "Number of members is required" }).int("Members must be a whole number").min(1, "At least 1 member").max(200, "A game can have at most 200 members"),
   entryFee: z.number({ required_error: "Entry fee is required" }).min(1, "Entry fee must be at least ₹1").max(100000),
   prize: z.number().min(0, "Prize cannot be negative").max(10000000).optional().nullable(),
+  /** Show the winning prize to players. Omitted = unchanged (new games default to shown). */
+  showPrize: z.boolean().optional(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD"),
   startTime: z.string().regex(HHMM_S, "Use HH:mm"),
   endTime: z.string().regex(HHMM_S, "Use HH:mm"),
@@ -125,7 +129,7 @@ export type GameInput = z.infer<typeof gameSchema>;
 
 export interface AdminGameDto {
   id: number; venueId: string; sport: string; title: string; level: string; description: string; image: string; phase: Phase;
-  joined: number; total: number; fee: number; prize: number; date: string; startTime: string; endTime: string; status: string; ended: boolean;
+  joined: number; total: number; fee: number; prize: number; showPrize: boolean; date: string; startTime: string; endTime: string; status: string; ended: boolean;
 }
 
 async function checkGame(venueId: number, input: GameInput): Promise<string> {
@@ -140,7 +144,7 @@ async function checkGame(venueId: number, input: GameInput): Promise<string> {
 
 const toAdminDto = (s: SessionRow, joined: number): AdminGameDto => ({
   id: s.id, venueId: String(s.venue_id), sport: s.sport_name, title: s.title, level: s.level, description: s.description, image: s.image, phase: s.phase,
-  joined, total: s.total_spots, fee: s.entry_fee, prize: s.prize, date: s.session_date, startTime: s.start_time.slice(0, 5), endTime: s.end_time.slice(0, 5),
+  joined, total: s.total_spots, fee: s.entry_fee, prize: s.prize, showPrize: s.show_prize, date: s.session_date, startTime: s.start_time.slice(0, 5), endTime: s.end_time.slice(0, 5),
   status: s.status, ended: istInstant(s.session_date, s.end_time).getTime() <= Date.now(),
 });
 
@@ -148,10 +152,10 @@ export async function createSession(input: z.infer<typeof createSessionSchema>):
   if (!(await one("select id from venues where id = $1", [input.venueId]))) throw new ApiError("NOT_FOUND", "Venue not found");
   const sportName = await checkGame(input.venueId, input);
   const row = await one<SessionRow>(
-    `insert into game_sessions (venue_id, sport_name, title, level, description, image, phase, total_spots, entry_fee, prize, session_date, start_time, end_time)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning *`,
+    `insert into game_sessions (venue_id, sport_name, title, level, description, image, phase, total_spots, entry_fee, prize, session_date, start_time, end_time, show_prize)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning *`,
     [input.venueId, sportName, input.title, input.level, (input.description ?? "").trim(), (input.image ?? "").trim(), input.phase, input.totalSpots,
-      input.entryFee.toFixed(2), (input.prize ?? 0).toFixed(2), input.date, input.startTime, input.endTime]);
+      input.entryFee.toFixed(2), (input.prize ?? 0).toFixed(2), input.date, input.startTime, input.endTime, input.showPrize ?? true]);
   return toAdminDto(row!, 0);
 }
 
@@ -166,21 +170,28 @@ export async function updateSession(id: number, input: GameInput): Promise<Admin
     if (input.totalSpots < taken) throw new ApiError("VALIDATION_FAILED", `${taken} spots are already booked, so members cannot be fewer than ${taken}`);
     const row = await one<SessionRow>(
       `update game_sessions set sport_name=$2, title=$3, level=$4, description=$5, image=$6, phase=$7, total_spots=$8, entry_fee=$9, prize=$10,
-              session_date=$11, start_time=$12, end_time=$13 where id=$1 returning *`,
+              session_date=$11, start_time=$12, end_time=$13, show_prize=$14 where id=$1 returning *`,
       [id, sportName, input.title, input.level, (input.description ?? "").trim(), (input.image ?? "").trim(), input.phase, input.totalSpots,
-        input.entryFee.toFixed(2), (input.prize ?? 0).toFixed(2), input.date, input.startTime, input.endTime], c);
+        input.entryFee.toFixed(2), (input.prize ?? 0).toFixed(2), input.date, input.startTime, input.endTime, input.showPrize ?? cur.show_prize], c);
     return toAdminDto(row!, taken);
   });
 }
 
-export async function cancelSession(id: number): Promise<void> {
+/**
+ * Removes a game from the venue page and the admin list. A game that has ended can always be removed, whatever the status of
+ * its players' payments: bookings and payments are not touched (they keep their own copy of the game's title, fee and level),
+ * so no booking or financial history is lost. A game that has not ended yet can't be removed while players hold spots in it.
+ */
+export async function cancelSession(id: number, actor?: string): Promise<void> {
   await tx(async (c) => {
-    const s = await one("select id from game_sessions where id = $1 for update", [id], c);
+    const s = await one<{ session_date: string; end_time: string }>("select session_date, end_time from game_sessions where id = $1 for update", [id], c);
     if (!s) throw new ApiError("NOT_FOUND", "Game not found");
-    if (await one("select 1 from bookings where session_id = $1 and status in ('CONFIRMED','PENDING_PAYMENT')", [id], c)) {
+    const ended = istInstant(s.session_date, s.end_time).getTime() <= Date.now();
+    if (!ended && await one("select 1 from bookings where session_id = $1 and status in ('CONFIRMED','PENDING_PAYMENT')", [id], c)) {
       throw new ApiError("CONFLICT", "Players have already joined. Cancel (and refund) their bookings first.");
     }
     await exec("update game_sessions set status = 'CANCELLED' where id = $1", [id], c);
+    if (actor) await exec("insert into audit_log (actor_id, action, entity_type, entity_id, details) values ($1,'GAME_REMOVED','GAME',$2,$3)", [actor, String(id), ended ? "ended game" : "upcoming game"], c);
   });
 }
 
