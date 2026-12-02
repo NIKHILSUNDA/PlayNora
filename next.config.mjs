@@ -25,17 +25,6 @@ export default {
     ],
   },
 
-  // The community page used to live at /games.
-  async redirects() {
-    return [
-      {
-        source: "/games",
-        destination: "/community",
-        permanent: true,
-      },
-    ];
-  },
-
   async headers() {
     return [
       {
