@@ -70,7 +70,7 @@ export function PlatformForm({ value, onSaved }: { value: PlatformSettings; onSa
     const x: Record<string, string> = {};
     if (!f.platformName.trim()) x.platformName = "Required";
     if (!EMAIL.test(f.supportEmail)) x.supportEmail = "Enter a valid email";
-    if (!(f.platformFee >= 0)) x.platformFee = "Cannot be negative";
+    if (f.platformFeeEnabled && !(f.platformFee >= 0)) x.platformFee = "Cannot be negative";
     if (!(f.cancellationWindowHours >= 0)) x.cancellationWindowHours = "Cannot be negative";
     if (!(f.maxAdvanceBookingDays >= 1)) x.maxAdvanceBookingDays = "Must be at least 1 day";
     setErr(x); if (Object.keys(x).length) return;
@@ -83,7 +83,8 @@ export function PlatformForm({ value, onSaved }: { value: PlatformSettings; onSa
       <form onSubmit={submit} noValidate className="grid max-w-2xl gap-5 sm:grid-cols-2">
         <Field label="Platform name" error={err.platformName}><input className="adm-input" value={f.platformName} onChange={(e) => setF({ ...f, platformName: e.target.value })} /></Field>
         <Field label="Support email" error={err.supportEmail}><input type="email" className="adm-input" value={f.supportEmail} onChange={(e) => setF({ ...f, supportEmail: e.target.value })} /></Field>
-        <Field label="Platform fee per booking (₹)" error={err.platformFee}><input type="number" min={0} className="adm-input" value={f.platformFee} onChange={num("platformFee")} /></Field>
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 sm:col-span-2"><div><p className="text-sm font-bold">Platform fee</p><p className="text-xs text-white/50">{f.platformFeeEnabled ? "Added to every booking and shown to customers at checkout." : "Off: no platform fee is charged or shown to customers."}</p></div><Toggle checked={f.platformFeeEnabled} onChange={(v) => setF({ ...f, platformFeeEnabled: v })} label="Charge a platform fee" /></div>
+        {f.platformFeeEnabled && <Field label="Platform fee per booking (₹)" hint="Customers see and pay exactly this amount." error={err.platformFee}><input type="number" min={0} className="adm-input" value={f.platformFee} onChange={num("platformFee")} /></Field>}
         <Field label="Free-cancellation window (hours)" hint="Before the slot starts" error={err.cancellationWindowHours}><input type="number" min={0} className="adm-input" value={f.cancellationWindowHours} onChange={num("cancellationWindowHours")} /></Field>
         <Field label="Max advance booking (days)" error={err.maxAdvanceBookingDays}><input type="number" min={1} className="adm-input" value={f.maxAdvanceBookingDays} onChange={num("maxAdvanceBookingDays")} /></Field>
         <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 sm:col-span-2"><div><p className="text-sm font-bold">Maintenance mode</p><p className="text-xs text-white/50">Pauses new customer bookings while you make changes.</p></div><Toggle checked={f.maintenanceMode} onChange={(v) => setF({ ...f, maintenanceMode: v })} label="Maintenance mode" /></div>

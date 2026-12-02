@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { Db, one, pool, rows, tx, violates, exec } from "./db";
 import { ApiError } from "./http";
 import { HOLD_MINUTES } from "./env";
-import { platform } from "./settings";
+import { chargedPlatformFee, platform } from "./settings";
 import { addDays, hm, label, money, nowTimeIST, plusMinutes, toPaise, todayIST } from "./time";
 import type { PageResponse } from "./venues";
 
@@ -75,7 +75,7 @@ export async function createBooking(userId: string, req: CreateBookingInput, key
   assertNotInMaintenance(settings.maintenanceMode);
   if (!key || !KEY_FORMAT.test(key)) throw new ApiError("BAD_REQUEST", "Idempotency-Key must be 8-64 characters (letters, digits, - or _)");
   try {
-    return await tx((c) => doCreate(c, userId, req, key, settings.platformFee, settings.maxAdvanceBookingDays));
+    return await tx((c) => doCreate(c, userId, req, key, chargedPlatformFee(settings), settings.maxAdvanceBookingDays));
   } catch (e) {
     if (violates(e, "uq_booking_user_idem")) {
       // A concurrent request with the same key won the race: return its booking.

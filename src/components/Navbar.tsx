@@ -7,7 +7,7 @@ import { LogOut, Menu, User, X } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import Logo from "@/components/Logo";
 
-const LINKS = [["/", "Home"], ["/play", "Play"], ["/venues", "Venues"], ["/community", "Community"]] as const;
+const LINKS = [["/", "Home"], ["/games", "Games"], ["/play", "Play"], ["/venues", "Venues"], ["/community", "Community"]] as const;
 
 export default function Navbar() {
   const path = usePathname();

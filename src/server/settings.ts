@@ -1,18 +1,18 @@
 import { z } from "zod";
 import { one, exec } from "./db";
 
-export interface PlatformDto { platformName: string; supportEmail: string; platformFee: number; cancellationWindowHours: number; maxAdvanceBookingDays: number; maintenanceMode: boolean }
+export interface PlatformDto { platformName: string; supportEmail: string; platformFee: number; platformFeeEnabled: boolean; cancellationWindowHours: number; maxAdvanceBookingDays: number; maintenanceMode: boolean }
 export interface NotificationsDto { newBooking: boolean; cancellation: boolean; paymentFailure: boolean; venueSubmission: boolean; dailySummary: boolean }
 export interface SettingsDto { platform: PlatformDto; notifications: NotificationsDto }
 
 interface Row {
-  platform_name: string; support_email: string; platform_fee: number; cancellation_window_hours: number; max_advance_booking_days: number;
+  platform_name: string; support_email: string; platform_fee: number; platform_fee_enabled: boolean; cancellation_window_hours: number; max_advance_booking_days: number;
   maintenance_mode: boolean; notify_new_booking: boolean; notify_cancellation: boolean; notify_payment_failure: boolean;
   notify_venue_submission: boolean; notify_daily_summary: boolean;
 }
 
 const toDto = (s: Row): SettingsDto => ({
-  platform: { platformName: s.platform_name, supportEmail: s.support_email, platformFee: s.platform_fee, cancellationWindowHours: s.cancellation_window_hours, maxAdvanceBookingDays: s.max_advance_booking_days, maintenanceMode: s.maintenance_mode },
+  platform: { platformName: s.platform_name, supportEmail: s.support_email, platformFee: s.platform_fee, platformFeeEnabled: s.platform_fee_enabled, cancellationWindowHours: s.cancellation_window_hours, maxAdvanceBookingDays: s.max_advance_booking_days, maintenanceMode: s.maintenance_mode },
   notifications: { newBooking: s.notify_new_booking, cancellation: s.notify_cancellation, paymentFailure: s.notify_payment_failure, venueSubmission: s.notify_venue_submission, dailySummary: s.notify_daily_summary },
 });
 
@@ -32,6 +32,9 @@ export async function platform(): Promise<PlatformDto> {
   return v;
 }
 
+/** The fee actually charged on a booking: the configured amount when the admin has the fee switched on, otherwise nothing. */
+export const chargedPlatformFee = (p: PlatformDto): number => (p.platformFeeEnabled ? p.platformFee : 0);
+
 export async function getSettings(): Promise<SettingsDto> { return toDto(await load()); }
 
 export const settingsPatch = z.object({
@@ -39,6 +42,7 @@ export const settingsPatch = z.object({
     platformName: z.string().min(1).max(60).optional(),
     supportEmail: z.string().email().max(254).optional(),
     platformFee: z.number().min(0).max(5000).optional(),
+    platformFeeEnabled: z.boolean().optional(),
     cancellationWindowHours: z.number().int().min(0).max(720).optional(),
     maxAdvanceBookingDays: z.number().int().min(1).max(365).optional(),
     maintenanceMode: z.boolean().optional(),
@@ -58,6 +62,7 @@ export async function updateSettings(patch: z.infer<typeof settingsPatch>): Prom
   if (p) {
     add("platform_name", p.platformName?.trim()); add("support_email", p.supportEmail?.trim());
     add("platform_fee", p.platformFee === undefined ? undefined : p.platformFee.toFixed(2));
+    add("platform_fee_enabled", p.platformFeeEnabled);
     add("cancellation_window_hours", p.cancellationWindowHours); add("max_advance_booking_days", p.maxAdvanceBookingDays);
     add("maintenance_mode", p.maintenanceMode);
   }

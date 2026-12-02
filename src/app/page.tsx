@@ -21,7 +21,7 @@ export default function Home() {
             <HeroSlider />
             <div className="max-w-[430px] leading-relaxed max-md:contents">
               <p className="max-md:text-[13px] max-md:leading-relaxed">Discover venues, find games, and connect with a community that plays together. More than just a game — it’s a lifestyle.</p>
-              <div className="mt-5 flex items-center gap-5 max-md:col-span-2 max-md:mt-0 max-md:gap-3"><Link href="/play" className="btn max-md:flex-1">Find a game →</Link><Link href="/venues" className="border-b border-white text-xs font-semibold uppercase max-md:flex-1 max-md:border max-md:border-white/60 max-md:py-3.5 max-md:text-center max-md:tracking-widest max-md:backdrop-blur-sm">Explore venues</Link></div>
+              <div className="mt-5 flex items-center gap-5 max-md:col-span-2 max-md:mt-0 max-md:gap-3"><Link href="/games" className="btn max-md:flex-1">Find a game →</Link><Link href="/venues" className="border-b border-white text-xs font-semibold uppercase max-md:flex-1 max-md:border max-md:border-white/60 max-md:py-3.5 max-md:text-center max-md:tracking-widest max-md:backdrop-blur-sm">Explore venues</Link></div>
             </div>
           </div>
         </div>

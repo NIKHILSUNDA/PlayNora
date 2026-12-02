@@ -1,4 +1,4 @@
-import type { GameSession } from "@/data/sessions";
+import type { GameSession, GameWithVenue } from "@/data/sessions";
 import type {
   ApiResponse, AuthSession, Booking, PageData, PaymentOrder, SlotAvailability, Sport, Venue, VenueDetail,
 } from "@/types";
@@ -118,8 +118,15 @@ export const bookingService = {
   mine: (page = 0, size = 10) => request<PageData<Booking>>(`/bookings/me?page=${page}&size=${size}`),
 };
 
+export const platformService = {
+  /** The platform fee a customer will be charged (0 when the admin has switched it off). */
+  fee: () => raw<{ platformFee: number }>("/settings/public", { auth: false }),
+};
+
 export const sessionService = {
-  /** Reserves spots in a game (holds them 10 minutes), then the normal payment flow takes over. */
+  /** Every live and upcoming game across all venues. */
+  all: () => raw<GameWithVenue[]>("/sessions", { auth: false }),
+  /** Reserves spots in a game (holds them 5 minutes), then the normal payment flow takes over. */
   join: (sessionId: number, b: { players: string[]; contactPhone: string }, idempotencyKey: string) =>
     request<Booking>(`/sessions/${sessionId}/join`, { method: "POST", body: b, headers: { "Idempotency-Key": idempotencyKey } }),
 };

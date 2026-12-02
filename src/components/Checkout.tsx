@@ -94,7 +94,7 @@ export default function Checkout({ venue, bookingId }: { venue: Venue; bookingId
           </div>
         )}
         <div className="mt-3 flex justify-between text-sm"><span>{booking.session && booking.players ? `Entry fee (${fmtMoney(booking.session.fee)} × ${booking.players.length})` : "Venue Booking"}</span><span>{fmtMoney(booking.venueAmount)}</span></div>
-        <div className="flex justify-between py-2 text-sm"><span>Platform Fee</span><span>{fmtMoney(booking.platformFee)}</span></div>
+        {booking.platformFee > 0 && <div className="flex justify-between py-2 text-sm"><span>Platform Fee</span><span>{fmtMoney(booking.platformFee)}</span></div>}
         <div className="mb-4 flex justify-between border-t border-white/20 pt-3 text-lg font-extrabold"><span>Total</span><span>{fmtMoney(booking.total)}</span></div>
         {err && <p role="alert" className="mb-3 text-sm text-red-300">{err}</p>}
         <button className="btn w-full" onClick={pay} disabled={busy}>{busy ? "Processing…" : "🔒 Pay Now"}</button>

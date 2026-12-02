@@ -1,5 +1,8 @@
 import type { Sport } from "@/types";
 
+/** A game plus the venue it is at, as returned by GET /sessions (the Games page). */
+export type GameWithVenue = GameSession & { venue: { id: string; name: string; location: string } };
+
 /** A game at a venue, as returned by GET /venues/{id}/sessions. */
 export interface GameSession {
   id: number;

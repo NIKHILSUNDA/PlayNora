@@ -77,7 +77,7 @@ export interface AdminReport {
   venuePerformance: VenuePerformance[];
 }
 
-export interface PlatformSettings { platformName: string; supportEmail: string; platformFee: number; cancellationWindowHours: number; maxAdvanceBookingDays: number; maintenanceMode: boolean }
+export interface PlatformSettings { platformName: string; supportEmail: string; platformFee: number; platformFeeEnabled: boolean; cancellationWindowHours: number; maxAdvanceBookingDays: number; maintenanceMode: boolean }
 export interface NotificationPrefs { newBooking: boolean; cancellation: boolean; paymentFailure: boolean; venueSubmission: boolean; dailySummary: boolean }
 export interface AdminSettings { platform: PlatformSettings; notifications: NotificationPrefs }
 

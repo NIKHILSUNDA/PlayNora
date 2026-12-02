@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { CalendarDays, ChevronDown, Clock, X } from "lucide-react";
 import SportLogo from "@/components/SportLogo";
 import { useAuth } from "@/context/AuthContext";
-import { PLATFORM_FEE, type GameSession } from "@/data/sessions";
+import type { GameSession } from "@/data/sessions";
 import { inr } from "@/lib/format";
-import { newIdempotencyKey, sessionService } from "@/services/api";
+import { newIdempotencyKey, platformService, sessionService } from "@/services/api";
 import type { Venue } from "@/types";
 
 const MAX_PER_BOOKING = 10;
@@ -15,7 +15,7 @@ const PHONE_RE = /^[6-9]\d{9}$/;
 const field = "w-full rounded-lg border bg-white/5 px-3.5 py-2.5 text-base text-white outline-none placeholder:text-white/35 focus:border-violet focus:ring-2 focus:ring-violet/30 [color-scheme:dark]";
 const ring = (bad: boolean) => (bad ? "border-red-400/70" : "border-white/20");
 
-interface Props { venue: Venue; session: GameSession; live: boolean; dayText: string; timeText: string; onClose: () => void }
+interface Props { venue: Pick<Venue, "id" | "name">; session: GameSession; live: boolean; dayText: string; timeText: string; onClose: () => void }
 
 export default function JoinGameModal({ venue, session: s, live, dayText, timeText, onClose }: Props) {
   const router = useRouter();
@@ -33,8 +33,11 @@ export default function JoinGameModal({ venue, session: s, live, dayText, timeTe
   const box = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLInputElement>(null);
 
+  // The fee comes from the server (the admin can change it or switch it off), so what is shown is what is charged.
+  const [platformFee, setPlatformFee] = useState<number | null>(null);
+  useEffect(() => { let alive = true; platformService.fee().then((r) => { if (alive && r.data) setPlatformFee(r.data.platformFee); }); return () => { alive = false; }; }, []);
   const subtotal = s.fee * count;
-  const total = subtotal + PLATFORM_FEE;
+  const total = subtotal + (platformFee ?? 0);
   const nameBad = (i: number) => tried && names[i].trim().length < 2;
   const phoneBad = tried && !PHONE_RE.test(phone);
 
@@ -141,7 +144,7 @@ export default function JoinGameModal({ venue, session: s, live, dayText, timeTe
 
             <div className="rounded-xl bg-white/[.05] p-3.5 text-sm">
               <div className="flex justify-between"><span className="text-white/70">{inr(s.fee)} × {count} {count === 1 ? "player" : "players"}</span><span>{inr(subtotal)}</span></div>
-              <div className="mt-1.5 flex justify-between"><span className="text-white/70">Platform fee</span><span>{inr(PLATFORM_FEE)}</span></div>
+              {(platformFee === null || platformFee > 0) && <div className="mt-1.5 flex justify-between"><span className="text-white/70">Platform fee</span><span>{platformFee === null ? "…" : inr(platformFee)}</span></div>}
               <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total</span><span>{inr(total)}</span></div>
             </div>
           </div>

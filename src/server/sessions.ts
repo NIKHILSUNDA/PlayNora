@@ -5,7 +5,7 @@ import { exec, one, rows, tx, violates } from "./db";
 import { ApiError } from "./http";
 import { HOLD_MINUTES } from "./env";
 import { assertNotInMaintenance, BOOKING_SELECT, BookingDto, BookingRow, findByUserAndKey, newReference, toBookingDto } from "./bookings";
-import { platform } from "./settings";
+import { chargedPlatformFee, platform } from "./settings";
 import { addDays, daysBetween, istInstant, label, money, toPaise, todayIST } from "./time";
 import { PHONE_RULE } from "./validate";
 import { isAllowedImageUrl } from "./storage";
@@ -51,13 +51,31 @@ export async function sessionsForVenue(venueId: number): Promise<SessionDto[]> {
   return list.map((s) => toDto(s, Math.min(taken.get(s.id) ?? 0, s.total_spots), daysBetween(today, s.session_date)));
 }
 
+export interface GameWithVenueDto extends SessionDto { venue: { id: string; name: string; location: string } }
+
+/** Public: every live and upcoming game across all active venues (the Games page). */
+export async function sessionsAll(): Promise<GameWithVenueDto[]> {
+  const now = Date.now();
+  const today = todayIST();
+  const list = (await rows<SessionRow & { venue_name: string; venue_location: string }>(
+    `select g.*, v.name as venue_name, v.location as venue_location
+       from game_sessions g join venues v on v.id = g.venue_id
+      where g.status = 'ACTIVE' and v.status = 'ACTIVE' and g.session_date >= $1
+      order by g.session_date, g.start_time, g.id`, [today])).filter((s) => istInstant(s.session_date, s.end_time).getTime() > now);
+  const taken = await takenBySession(list.map((s) => s.id));
+  return list.map((s) => ({
+    ...toDto(s, Math.min(taken.get(s.id) ?? 0, s.total_spots), daysBetween(today, s.session_date)),
+    venue: { id: String(s.venue_id), name: s.venue_name, location: s.venue_location },
+  }));
+}
+
 export const joinSchema = z.object({
   players: z.array(z.string().trim().min(2, "Each player name must be 2 to 100 characters").max(100, "Each player name must be 2 to 100 characters"))
     .min(1, "Add at least one player").max(10, "At most 10 players per booking"),
   contactPhone: z.string({ required_error: "Mobile number is required" }).min(1, "Mobile number is required").regex(PHONE_RULE, "Enter a valid phone number"),
 });
 
-/** Reserves spots (10-minute hold, same as slot bookings); the normal payment flow confirms them. */
+/** Reserves spots (5-minute hold, same as slot bookings); the normal payment flow confirms them. */
 export async function joinSession(userId: string, sessionId: number, req: z.infer<typeof joinSchema>, key: string | null): Promise<BookingDto> {
   if (!key || key.length < 8 || key.length > 100) throw new ApiError("BAD_REQUEST", "Invalid Idempotency-Key");
   try {
@@ -92,7 +110,7 @@ async function doJoin(c: PoolClient, userId: string, sessionId: number, req: z.i
     throw new ApiError("SLOT_UNAVAILABLE", left <= 0 ? "This game is full." : `Only ${left} ${left === 1 ? "spot is" : "spots are"} left in this game.`);
   }
   const venuePaise = toPaise(s.entry_fee) * players.length;
-  const feePaise = toPaise(settings.platformFee);
+  const feePaise = toPaise(chargedPlatformFee(settings));
   const id = randomUUID();
   await exec(
     `insert into bookings (id, reference, user_id, venue_id, slot_id, sport_name, session_id, session_title, session_level, session_fee,

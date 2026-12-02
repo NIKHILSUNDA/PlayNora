@@ -1,5 +1,6 @@
 "use client";
 import Image from "next/image";
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, Clock, Trophy, Users, Wallet } from "lucide-react";
 import JoinGameModal from "@/components/JoinGameModal";
@@ -13,15 +14,16 @@ import type { Venue } from "@/types";
 type Tab = "live" | "upcoming";
 const PLAYERS = ["AK", "RS", "MJ", "SP", "NV", "DT"];
 
-const range = (a: string, b: string) => (a.slice(-2) === b.slice(-2) ? `${a.slice(0, -3)} – ${b}` : `${a} – ${b}`);
-const dayLabel = (off: number, now: Date | null) => {
+export const range = (a: string, b: string) => (a.slice(-2) === b.slice(-2) ? `${a.slice(0, -3)} – ${b}` : `${a} – ${b}`);
+export const dayLabel = (off: number, now: Date | null) => {
   const base = off === 0 ? "Today" : off === 1 ? "Tomorrow" : "";
   if (!now) return base || "Upcoming";
   const d = new Date(now.getTime() + off * 864e5).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
   return base ? `${base}, ${d}` : new Date(now.getTime() + off * 864e5).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
 };
 
-function SessionCard({ s, tab, now, i, onJoin }: { s: GameSession; tab: Tab; now: Date | null; i: number; onJoin: (s: GameSession, trigger: HTMLElement) => void }) {
+/** `venue` is only passed on the Games page: it adds a "Venue" button next to Join that opens that venue's page. */
+export function SessionCard({ s, tab, now, i, onJoin, venue }: { s: GameSession; tab: Tab; now: Date | null; i: number; onJoin: (s: GameSession, trigger: HTMLElement) => void; venue?: { id: string; name: string } }) {
   const live = tab === "live";
   const [accent] = SPORT_TONE[s.sport];
   const img = s.image || (SPORTS.find((x) => x.name === s.sport)?.image ?? "");
@@ -82,7 +84,19 @@ function SessionCard({ s, tab, now, i, onJoin }: { s: GameSession; tab: Tab; now
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><CalendarDays size={14} aria-hidden="true" /> {dayLabel(s.dayOffset, now)}</span>
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap"><Clock size={14} aria-hidden="true" /> {range(s.start, s.end)}</span>
           </div>
-          <button type="button" disabled={left === 0} onClick={(e) => onJoin(s, e.currentTarget)} aria-label={`${left === 0 ? "Game full" : live ? "Join" : "Reserve a spot in"} ${s.title}`} className="btn mt-4 w-full">{left === 0 ? "Game full" : live ? "Join game" : "Reserve spot"}</button>
+          {(() => {
+            const joinBtn = <button type="button" disabled={left === 0} onClick={(e) => onJoin(s, e.currentTarget)} aria-label={`${left === 0 ? "Game full" : live ? "Join" : "Reserve a spot in"} ${s.title}`} className={venue ? "btn w-full min-w-0 !px-3" : "btn mt-4 w-full"}>{left === 0 ? "Game full" : live ? "Join game" : "Reserve spot"}</button>;
+            if (!venue) return joinBtn;
+            const short = venue.name.split("|")[0].trim();
+            return (
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {joinBtn}
+                <Link href={`/venues/${venue.id}`} aria-label={`View venue: ${venue.name}`} className="btn w-full min-w-0 !px-3">
+                  <span className="flex min-w-0 flex-col items-center leading-tight"><span>Venue</span><span className="w-full truncate text-center text-[10px] font-bold normal-case opacity-70">{short}</span></span>
+                </Link>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </article>

@@ -1,6 +1,6 @@
 /** Central place for configuration; everything comes from Vercel environment variables. */
 export const TIMEZONE = "Asia/Kolkata";
-export const HOLD_MINUTES = 10;
+export const HOLD_MINUTES = 5;
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 export const REFRESH_TOKEN_TTL_SECONDS = 14 * 24 * 3600;
 export const REFRESH_COOKIE = "pn_refresh";
