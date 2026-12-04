@@ -5,6 +5,8 @@ import CommunityOrbit from "@/components/CommunityOrbit";
 export const metadata: Metadata = {
   title: "Community – PlayNora",
   description: "Join PlayNora's sports community in South Delhi.",
+  alternates: { canonical: "/community" },
+  openGraph: { title: "Community – PlayNora", description: "Join PlayNora's sports community in South Delhi.", url: "/community" },
 };
 
 const WHATSAPP_URL = "https://chat.whatsapp.com/CBL8fMPQkMm5lHvK3iFFom?s=sw&p=i&iam=2";

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import GamesExplorer from "@/components/GamesExplorer";
 
-export const metadata: Metadata = { title: "Games – PlayNora", description: "Live and upcoming games at every PlayNora venue." };
+export const metadata: Metadata = { title: "Games – PlayNora", description: "Live and upcoming games at every PlayNora venue.", alternates: { canonical: "/games" }, openGraph: { title: "Games – PlayNora", description: "Live and upcoming games at every PlayNora venue.", url: "/games" } };
 
 export default function Games() {
   return (

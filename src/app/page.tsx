@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import HeroSlider from "@/components/HeroSlider";
 import SportCard from "@/components/SportCard";
 import { SPORTS } from "@/data/sports";
 import HomeExperience from "@/components/HomeExperience";
+
+export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 export default function Home() {
   return (

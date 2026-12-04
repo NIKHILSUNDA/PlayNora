@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import VenueGallery from "@/components/VenueGallery";
@@ -9,6 +10,22 @@ import { getVenueServer } from "@/services/venues.server";
 
 // Data comes straight from the database and changes (availability, admin edits): never cache the page.
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: { params: { id: string } }): Promise<Metadata> {
+  const { data: v } = await getVenueServer(params.id); // request-cached: shared with the page render below
+  if (!v) return { title: "Venue not found – PlayNora", robots: { index: false, follow: false } };
+  const sports = v.sports.join(", ");
+  const title = `${v.name} – Book ${sports || "Sports"} Venue | PlayNora`;
+  const text = v.description?.trim().replace(/\s+/g, " ");
+  const description = (text && text.length > 0 ? text : `Book ${sports || "sports"} slots at ${v.name}, ${v.location}. From ₹${v.pricePerHour}/hour. Check availability and reserve online on PlayNora.`).slice(0, 160);
+  const url = `/venues/${v.id}`;
+  const image = v.images?.[0] || v.image;
+  return {
+    title, description, alternates: { canonical: url },
+    openGraph: { type: "website", title, description, url, ...(image ? { images: [{ url: image, alt: v.name }] } : {}) },
+    twitter: { card: "summary_large_image", title, description, ...(image ? { images: [image] } : {}) },
+  };
+}
 
 export default async function VenueDetail({ params }: { params: { id: string } }) {
   const { data: v, error, code } = await getVenueServer(params.id);

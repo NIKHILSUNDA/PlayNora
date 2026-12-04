@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import FaqExplorer from "@/components/FaqExplorer";
 
-export const metadata: Metadata = { title: "FAQs – PlayNora", description: "Answers about bookings, payments, cancellations and your PlayNora account." };
+export const metadata: Metadata = { title: "FAQs – PlayNora", description: "Answers about bookings, payments, cancellations and your PlayNora account.", alternates: { canonical: "/faq" }, openGraph: { title: "FAQs – PlayNora", description: "Answers about bookings, payments, cancellations and your PlayNora account.", url: "/faq" } };
 
 export default function FaqPage() {
   return (

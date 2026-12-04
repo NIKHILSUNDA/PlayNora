@@ -1,5 +1,13 @@
+import type { Metadata } from "next";
 import SportCard from "@/components/SportCard";
 import { SPORTS } from "@/data/sports";
+
+export const metadata: Metadata = {
+  title: "Choose Your Sport – PlayNora",
+  description: "Football, box cricket, pickleball and padel – pick your sport and find venues and games near you on PlayNora.",
+  alternates: { canonical: "/play" },
+  openGraph: { title: "Choose Your Sport – PlayNora", description: "Football, box cricket, pickleball and padel – pick your sport and find venues and games near you on PlayNora.", url: "/play" },
+};
 
 export default function Play() {
   return (
