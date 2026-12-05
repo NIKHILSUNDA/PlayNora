@@ -52,6 +52,13 @@ export function toBookingDto(b: BookingRow, now = new Date()): BookingDto {
   };
 }
 
+/**
+ * What counts as a taken spot in a game: confirmed players plus unpaid holds that have not yet lapsed. Shared by the public
+ * and admin counts, joining, editing, game removal and late-payment settlement, so they can never disagree.
+ */
+export const SESSION_SPOTS_TAKEN = `coalesce(sum(player_count), 0)`;
+export const SESSION_TAKEN_WHERE = `(status = 'CONFIRMED' or (status = 'PENDING_PAYMENT' and hold_expires_at > now()))`;
+
 export const findByUserAndKey = (userId: string, key: string, db: Db = pool()) =>
   one<BookingRow>(`${BOOKING_SELECT} where b.user_id = $1 and b.idempotency_key = $2`, [userId, key], db);
 

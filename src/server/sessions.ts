@@ -4,7 +4,8 @@ import { z } from "zod";
 import { exec, one, rows, tx, violates } from "./db";
 import { ApiError } from "./http";
 import { HOLD_MINUTES } from "./env";
-import { assertNotInMaintenance, BOOKING_SELECT, BookingDto, BookingRow, findByUserAndKey, newReference, toBookingDto } from "./bookings";
+import { assertNotInMaintenance, BOOKING_SELECT, BookingDto, BookingRow, findByUserAndKey, newReference, SESSION_SPOTS_TAKEN, SESSION_TAKEN_WHERE, toBookingDto } from "./bookings";
+import { BookingFacts, deletionTx, gameBookingBlock, PaymentFacts } from "./admin/deletion";
 import { chargedPlatformFee, platform } from "./settings";
 import { addDays, daysBetween, istInstant, label, money, toPaise, todayIST } from "./time";
 import { PHONE_RULE } from "./validate";
@@ -27,8 +28,8 @@ const toDto = (s: SessionRow, joined: number, dayOffset: number): SessionDto => 
   prize: s.show_prize ? s.prize : 0, showPrize: s.show_prize, date: s.session_date, dayOffset, start: label(s.start_time), end: label(s.end_time),
 });
 
-const SPOTS_TAKEN = `coalesce(sum(player_count), 0)`;
-const takenWhere = `(status = 'CONFIRMED' or (status = 'PENDING_PAYMENT' and hold_expires_at > now()))`;
+const SPOTS_TAKEN = SESSION_SPOTS_TAKEN;
+const takenWhere = SESSION_TAKEN_WHERE;
 
 async function takenBySession(ids: number[]): Promise<Map<number, number>> {
   const m = new Map<number, number>();
@@ -198,19 +199,41 @@ export async function updateSession(id: number, input: GameInput): Promise<Admin
 /**
  * Removes a game from the venue page and the admin list. A game that has ended can always be removed, whatever the status of
  * its players' payments: bookings and payments are not touched (they keep their own copy of the game's title, fee and level),
- * so no booking or financial history is lost. A game that has not ended yet can't be removed while players hold spots in it.
+ * so no booking or financial history is lost. A game that has not ended yet can't be removed while players hold spots in it:
+ * that means CONFIRMED bookings, unpaid holds still running, or money captured / possibly in flight (see gameBookingBlock).
+ * Lapsed unpaid holds are not players and do not block, matching the "joined" count the admin sees.
  */
-export async function cancelSession(id: number, actor?: string): Promise<void> {
-  await tx(async (c) => {
-    const s = await one<{ session_date: string; end_time: string }>("select session_date, end_time from game_sessions where id = $1 for update", [id], c);
-    if (!s) throw new ApiError("NOT_FOUND", "Game not found");
-    const ended = istInstant(s.session_date, s.end_time).getTime() <= Date.now();
-    if (!ended && await one("select 1 from bookings where session_id = $1 and status in ('CONFIRMED','PENDING_PAYMENT')", [id], c)) {
-      throw new ApiError("CONFLICT", "Players have already joined. Cancel (and refund) their bookings first.");
+export const cancelSession = (id: number, actor?: string): Promise<void> => deletionTx((c) => removeGame(c, id, actor));
+
+/** The transaction body of cancelSession (exported so it can be tested against a scripted client). */
+export async function removeGame(c: PoolClient, id: number, actor?: string): Promise<void> {
+  // Lock order is payments -> game -> bookings, the same as payment settlement (payment, game, booking): a payment landing
+  // at the same moment waits for this transaction (and is then refunded, see applyCaptured) instead of deadlocking with it.
+  await exec("select p.id from payments p join bookings b on b.id = p.booking_id where b.session_id = $1 order by p.id for update of p", [id], c);
+  const s = await one<{ session_date: string; end_time: string }>("select session_date, end_time from game_sessions where id = $1 for update", [id], c);
+  if (!s) throw new ApiError("NOT_FOUND", "Game not found");
+  const ended = istInstant(s.session_date, s.end_time).getTime() <= Date.now();
+  const bookings = await rows<BookingFacts>("select id, reference, status, hold_expires_at from bookings where session_id = $1 order by id for update", [id], c);
+  if (!ended && bookings.length) {
+    const now = (await one<{ ms: number }>("select (extract(epoch from now()) * 1000)::float8 as ms", [], c))!.ms; // the clock the joined count uses
+    const list = await rows<PaymentFacts & { booking_id: string }>(
+      `select p.id, p.booking_id, p.status, p.provider_order_id, p.provider_payment_id, p.captured_at, p.refund_started_at, p.updated_at
+         from payments p join bookings b on b.id = p.booking_id where b.session_id = $1`, [id], c);
+    const payments = new Map<string, PaymentFacts[]>();
+    for (const p of list) payments.set(p.booking_id, [...(payments.get(p.booking_id) ?? []), p]);
+    for (const b of bookings) {
+      const block = gameBookingBlock(b, payments.get(b.id) ?? [], now);
+      if (block) throw new ApiError("CONFLICT", block.message);
     }
-    await exec("update game_sessions set status = 'CANCELLED' where id = $1", [id], c);
-    if (actor) await exec("insert into audit_log (actor_id, action, entity_type, entity_id, details) values ($1,'GAME_REMOVED','GAME',$2,$3)", [actor, String(id), ended ? "ended game" : "upcoming game"], c);
-  });
+  }
+  // Settle lapsed holds now (the daily sweep would do the same): a payment arriving later for one of them is then refunded,
+  // never confirmed into a removed game.
+  const lapsed = await exec("update bookings set status = 'EXPIRED', updated_at = now() where session_id = $1 and status = 'PENDING_PAYMENT' and hold_expires_at < now()", [id], c);
+  await exec("update game_sessions set status = 'CANCELLED' where id = $1", [id], c);
+  if (actor) {
+    const details = `${ended ? "ended game" : "upcoming game"}${lapsed ? `; ${lapsed} lapsed unpaid ${lapsed === 1 ? "hold" : "holds"} expired` : ""}`;
+    await exec("insert into audit_log (actor_id, action, entity_type, entity_id, details) values ($1,'GAME_REMOVED','GAME',$2,$3)", [actor, String(id), details], c);
+  }
 }
 
 /** Every active game of a venue from the last week onwards (so just-finished games are still visible to the admin). */

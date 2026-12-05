@@ -44,6 +44,26 @@ export function bookingDeletionBlock(b: BookingFacts, payments: PaymentFacts[], 
   return null;
 }
 
+/** Shown when real players hold spots; kept word-for-word because the admin UI and docs refer to it. */
+export const GAME_HAS_PLAYERS = "Players have already joined. Cancel (and refund) their bookings first.";
+
+/**
+ * Why one booking of a game stops the game being removed (soft-removed: bookings and payments are never touched), or null.
+ *  - CONFIRMED bookings and unpaid holds that are still running always block: a player has, or is about to have, a spot.
+ *  - A LAPSED hold (status still PENDING_PAYMENT until the daily sweep flips it) is not a player; it must not block. This
+ *    is the same rule the admin's "joined" count uses.
+ *  - Money that is captured, or may still be arriving, blocks. A payment already flagged refund due / refunded does not:
+ *    the game is only hidden, the payment row stays and is refunded from the Payments page as usual.
+ */
+export function gameBookingBlock(b: BookingFacts, payments: PaymentFacts[], now = Date.now()): Block | null {
+  if (b.status === "CONFIRMED") return { code: "STATUS", message: GAME_HAS_PLAYERS };
+  if (b.status === "PENDING_PAYMENT" && b.hold_expires_at.getTime() > now) {
+    return { code: "PROCESSING", message: `A player is completing payment for this game (booking ${b.reference}). Try again once the hold lapses, in a few minutes.` };
+  }
+  const block = bookingDeletionBlock(b, payments, now);
+  return block && block.code !== "REFUND_DUE" && block.code !== "REFUNDED" ? block : null;
+}
+
 /** Venue/user deletion: one sentence summing up every booking that blocks it. */
 export function summariseBlocks(blocks: { b: BookingFacts; block: Block }[], subject: string, remedy = "Deactivate it instead, or resolve those bookings first."): string {
   const n = (c: BlockCode[]) => blocks.filter((x) => c.includes(x.block.code)).length;

@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { exec, one, tx } from "../db";
-import { toPaise } from "../time";
+import { SESSION_SPOTS_TAKEN, SESSION_TAKEN_WHERE } from "../bookings";
+import { istInstant, toPaise } from "../time";
 
 export type SettleResult = "CONFIRMED" | "REFUND_REQUIRED" | "ALREADY_PROCESSED" | "UNKNOWN_ORDER";
 
@@ -22,9 +23,35 @@ export async function applyCaptured(c: PoolClient, orderId: string, paymentId: s
     return "REFUND_REQUIRED";
   }
 
-  const b = (await one<{ id: string; status: string; reference: string }>("select id, status, reference from bookings where id = $1 for update", [p.booking_id], c))!;
+  // A game booking depends on its game. Locks go payment -> game -> booking (removeGame uses the same order), so a game
+  // removal and this payment are strictly serialised: whichever commits first, the other sees its result.
+  const link = await one<{ session_id: number | null }>("select session_id from bookings where id = $1", [p.booking_id], c);
+  const game = link?.session_id == null ? null
+    : await one<{ status: string; total_spots: number; session_date: string; end_time: string }>(
+      "select status, total_spots, session_date, end_time from game_sessions where id = $1 for update", [link.session_id], c);
+  const b = (await one<{ id: string; status: string; reference: string; session_id: number | null; player_count: number | null; lapsed: boolean }>(
+    "select id, status, reference, session_id, player_count, hold_expires_at < now() as lapsed from bookings where id = $1 for update", [p.booking_id], c))!;
+
+  // Why a game booking must not be confirmed by this payment (null = fine). Slot bookings keep their own guarantee: the
+  // unique index on the slot. Games have none, so they are checked here, under the game lock.
+  let blocker: string | null = null;
+  if (b.session_id != null && (b.status === "PENDING_PAYMENT" || b.status === "EXPIRED")) {
+    if (!game || game.status !== "ACTIVE") blocker = "the game has been removed";
+    else if (b.status === "EXPIRED" || b.lapsed) {
+      // The hold ran out, so its spots may have been given to someone else (or the game is over).
+      if (istInstant(game.session_date, game.end_time).getTime() <= Date.now()) blocker = "the game has ended";
+      else {
+        const taken = (await one<{ n: number }>(`select ${SESSION_SPOTS_TAKEN} as n from bookings where session_id = $1 and id <> $2 and ${SESSION_TAKEN_WHERE}`, [b.session_id, b.id], c))!.n;
+        if (taken + (b.player_count ?? 0) > game.total_spots) blocker = "the game filled up after the hold lapsed";
+      }
+    }
+  }
+  if (blocker && b.status === "PENDING_PAYMENT") await exec("update bookings set status = 'EXPIRED', updated_at = now() where id = $1", [b.id], c);
+
   let confirmed = false;
-  if (b.status === "PENDING_PAYMENT") {
+  if (blocker) {
+    // fall through to REFUND_REQUIRED below: the captured money is kept on record and refunded from the Payments page
+  } else if (b.status === "PENDING_PAYMENT") {
     // Still holds the slot (unique index), so confirming is safe even if the hold clock just lapsed.
     await exec("update bookings set status = 'CONFIRMED', confirmed_at = now(), updated_at = now() where id = $1", [b.id], c);
     confirmed = true;
@@ -42,7 +69,7 @@ export async function applyCaptured(c: PoolClient, orderId: string, paymentId: s
     return "CONFIRMED";
   }
   await exec(`update payments set provider_payment_id = $2, method = $3, captured_at = now(), updated_at = now(), status = 'REFUND_REQUIRED',
-                failure_reason = $4 where id = $1`, [p.id, paymentId, method, `Payment captured but the booking could not be confirmed (status ${b.status})`], c);
+                failure_reason = $4 where id = $1`, [p.id, paymentId, method, `Payment captured but the booking could not be confirmed (${blocker ?? `status ${b.status}`})`], c);
   console.error(`Refund required: payment ${paymentId} captured for booking ${b.reference} in status ${b.status}`);
   return "REFUND_REQUIRED";
 }
