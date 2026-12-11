@@ -109,10 +109,12 @@ test("no code still uses the removed per-hour model", () => {
     const f = `${dir}/${n}`;
     return statSync(f).isDirectory() ? walk(f) : /\.(ts|tsx)$/.test(f) ? [f] : [];
   });
+
+  // Windows-safe absolute filesystem path.
   const root = fileURLToPath(new URL("../src/", import.meta.url));
 
   // Only Hosting files: venues keep their own, unrelated pricePerHour field.
-  for (const f of walk(root).filter((x) => /hosting/i.test(x))) {
+  for (const f of walk(root).filter((x) => /hosting/i.test(x.slice(root.length)))) {
     const src = readFileSync(f, "utf8");
     assert.doesNotMatch(src, /price_per_hour|duration_hours|hosted_game_players|hosting_prices|pricePerHour|durationHours/, `${f} still uses the old hourly model`);
   }
@@ -124,6 +126,7 @@ test("hosting routes are authorised: user routes require a user, admin routes re
     return statSync(f).isDirectory() ? walk(f) : f.endsWith("route.ts") ? [f] : [];
   });
 
+  // Windows-safe absolute filesystem path.
   const root = fileURLToPath(new URL("../src/app/api/v1/", import.meta.url));
 
   for (const f of walk(`${root}admin/hosting`)) {
@@ -133,8 +136,7 @@ test("hosting routes are authorised: user routes require a user, admin routes re
   const open = new Set(["hosting/options/route.ts", "hosting/availability/route.ts"]);
 
   for (const f of walk(`${root}hosting`)) {
-    // root already ends with a path separator, so do not add +1 here.
-    const rel = f.slice(root.length).replace(/\\/g, "/");
+    const rel = f.slice(root.length);
     const src = readFileSync(f, "utf8");
 
     if (open.has(rel)) continue;
@@ -189,10 +191,10 @@ test("when the target does not divide evenly the share is rounded UP to a whole 
 
 test("a longer game scales the target: the target is for ONE hour", () => {
   assert.equal(gameTotalPaise(3600, 60), 360000);
-  assert.equal(gameTotalPaise(3600, 120), 720000);
-  assert.equal(gameTotalPaise(2400, 90), 360000);
+  assert.equal(gameTotalPaise(3600, 120), 720000, "2 hours = 2x the target");
+  assert.equal(gameTotalPaise(2400, 90), 360000, "90 minutes = 1.5x");
   assert.equal(perPersonPrice(3600, 120, 12), 600);
-  assert.equal(perPersonPrice(3600, 60, 0), 0);
+  assert.equal(perPersonPrice(3600, 60, 0), 0, "no players, no price (never divides by zero)");
 });
 
 test("player counts run from the admin's min to max, minus the counts switched off", () => {
@@ -204,7 +206,7 @@ test("player counts run from the admin's min to max, minus the counts switched o
 
 test("migration 012 adds the target price, keeps old rows working and carries the owner's prices", () => {
   const sql = read("db/migrations/012_hosting_target_price.sql");
-  assert.match(sql, /ADD COLUMN target_price\s+NUMERIC/);
+  assert.match(sql, /ADD COLUMN (IF NOT EXISTS )?target_price\s+NUMERIC/);
   assert.match(sql, /disabled_counts INTEGER\[\]/);
   assert.match(sql, /price_per_person DROP NOT NULL/);
 
@@ -214,27 +216,28 @@ test("migration 012 adds the target price, keeps old rows working and carries th
 });
 
 test("slots with a gap, duplicates, nothing, or more than 6 hours are rejected", () => {
-  assert.match(buildBlock([slot(1, "18:00"), slot(2, "20:00")]).error!, /back-to-back/);
-  assert.match(buildBlock([slot(1, "18:00", 60), slot(2, "18:30", 60)]).error!, /back-to-back/);
+  assert.match(buildBlock([slot(1, "18:00"), slot(2, "20:00")]).error!, /back-to-back/, "a gap is not allowed");
+  assert.match(buildBlock([slot(1, "18:00", 60), slot(2, "18:30", 60)]).error!, /back-to-back/, "overlapping is not allowed");
   assert.match(buildBlock([slot(1, "18:00"), slot(1, "18:00")]).error!, /twice/);
   assert.match(buildBlock([]).error!, /at least one/);
 
   const seven = Array.from({ length: 7 }, (_, i) => slot(i + 1, `${String(8 + i).padStart(2, "0")}:00`));
   assert.match(buildBlock(seven).error!, /at most 6 hours/);
-  assert.ok(buildBlock(seven.slice(0, 6)).block);
+  assert.ok(buildBlock(seven.slice(0, 6)).block, "exactly 6 hours is allowed");
 });
 
 test("the server accepts several slots, ignores any time, length or price from the browser, and prices the game itself", () => {
   const server = readFileSync(new URL("../src/server/hosting.ts", import.meta.url), "utf8");
   assert.match(server, /slotIds: z\.array/);
-  assert.match(server, /buildBlock\(/);
-  assert.match(server, /perPersonPrice\(slot\.target_price/);
+  assert.match(server, /buildBlock\(/, "the server builds the block itself");
+  assert.match(server, /perPersonPrice\(slot\.target_price/, "the server computes the price from the target price");
 
   const create = server.slice(server.indexOf("export const createHostedSchema"), server.indexOf("const REF_ALPHABET"));
-  assert.doesNotMatch(create, /startTime|durationMinutes|pricePerPerson|amount/);
+  assert.doesNotMatch(create, /startTime|durationMinutes|pricePerPerson|amount/, "the request cannot carry time, length or price");
 });
 
 test("the 4-hour rule is applied to the FIRST slot of the block (where the game starts)", () => {
+  // now = 10:00 IST. A block 13:00-15:00 starts 3h ahead -> rejected; 14:00-16:00 starts 4h ahead -> allowed.
   assert.equal(checkHostWindow({ date: "2026-12-10", startTime: buildBlock([slot(1, "13:00"), slot(2, "14:00")]).block!.start }, limits, now)?.field, "slotIds");
   assert.equal(checkHostWindow({ date: "2026-12-10", startTime: buildBlock([slot(2, "14:00"), slot(3, "15:00")]).block!.start }, limits, now), null);
 });

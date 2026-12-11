@@ -1,8 +1,9 @@
 -- Hosting v3: the price per person is derived from ONE admin-set "target price" (the total to collect for a game of one hour)
 -- divided by the number of players the host picks (min..max). Time slots no longer carry a price.
 
-ALTER TABLE hosting_sports ADD COLUMN target_price    NUMERIC(10, 2);                    -- total for ONE hour; NULL = not set yet (not offered to users)
-ALTER TABLE hosting_sports ADD COLUMN disabled_counts INTEGER[] NOT NULL DEFAULT '{}';   -- player counts the admin switched off
+ALTER TABLE hosting_sports ADD COLUMN IF NOT EXISTS target_price    NUMERIC(10, 2);                    -- total for ONE hour; NULL = not set yet (not offered to users)
+ALTER TABLE hosting_sports ADD COLUMN IF NOT EXISTS disabled_counts INTEGER[] NOT NULL DEFAULT '{}';   -- player counts the admin switched off
+ALTER TABLE hosting_sports DROP CONSTRAINT IF EXISTS ck_hs_target;
 ALTER TABLE hosting_sports ADD CONSTRAINT ck_hs_target CHECK (target_price IS NULL OR (target_price >= 1 AND target_price <= 1000000));
 
 -- Slots keep their start time and length only. Old rows keep their legacy price, new rows leave it empty.

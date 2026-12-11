@@ -1,4 +1,13 @@
-# Hosting (user-created games), per-person model
+# Hosting (user-created games), target-price model
+
+> **Current pricing (migration `012_hosting_target_price.sql`).** Admin → Hosting → "Players, slots & prices": for each venue + sport the admin sets
+> **Min players, Max players, Courts and a Target price** (the total to collect for a ONE-hour game). The table "Price according to number of players"
+> lists every count from min to max with its price per person = target ÷ players, rounded **up** to a whole rupee (e.g. 2000 over 4 players = ₹500 each).
+> Counts can be switched off individually. A longer game (several back-to-back slots) scales with its length (2 hours = 2 × target). Time slots only carry a
+> start time and length. The server recomputes the price; the browser only sends the slot ids and the player count. Existing games keep the price they were
+> created with. A venue + sport only shows to users when hosting is switched on, a target price is set and at least one slot is active.
+> The sections below describe the earlier per-person-price flow; the flow (approval, payment, joining, cancelling) is unchanged.
+
 
 Separate from `game_sessions` (admin-created venue games). Migrations: `009_hosting.sql` (base) and `010_hosting_per_person.sql` (per-person prices, slots, paid joins). Both run with the normal migrate step.
 
