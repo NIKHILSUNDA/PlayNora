@@ -8,7 +8,7 @@ export interface HostedGame {
   /** HH:MM, 24h */ startTime: string;
   /** "6:00 PM" */ start: string; end: string;
   durationMinutes: number;
-  /** Fixed price for ONE person (set by PlayNora for the slot). */ pricePerPerson: number;
+  /** Price for ONE person: the sport's target price divided by the players in the game. */ pricePerPerson: number;
   /** Capacity of the game, including the host's party. */ totalSpots: number;
   /** Seats taken (host party + paid joins). */ joined: number;
   /** Seats still bookable right now (also excludes seats held by someone who is paying). */ spotsLeft: number;
@@ -20,8 +20,9 @@ export interface HostedGame {
   payBy?: string | null; adminNote?: string | null; createdAt?: string;
 }
 
-export interface HostingSlot { id: number; start: string; end: string; durationMinutes: number; pricePerPerson: number }
-export interface HostingSportOption { id: number; name: string; minPlayers: number; maxPlayers: number; slots: HostingSlot[] }
+export interface HostingSlot { id: number; start: string; end: string; durationMinutes: number }
+/** targetPrice = total to collect for one hour; the price per person is targetPrice / players (see perPersonPrice). */
+export interface HostingSportOption { id: number; name: string; minPlayers: number; maxPlayers: number; targetPrice: number; disabledCounts: number[]; slots: HostingSlot[] }
 export interface HostingVenueOption { id: number; name: string; location: string; image: string; sports: HostingSportOption[] }
 export interface HostingOptions {
   enabled: boolean; minAdvanceHours: number; maxAdvanceDays: number; maxSeatsPerJoin: number; venues: HostingVenueOption[];
@@ -55,11 +56,13 @@ export interface AdminHostedGame extends HostedGame {
 export interface AdminHostedPage {
   items: AdminHostedGame[]; total: number; page: number; pageSize: number; counts: Record<string, number>;
 }
-export interface HostingConfigSlot { id: number; startTime: string; endTime: string; durationMinutes: number; pricePerPerson: number; active: boolean }
+export interface HostingConfigSlot { id: number; startTime: string; endTime: string; durationMinutes: number; active: boolean }
 /** One venue + sport and what the admin allows for it. `configured` is false until the admin saves it once. */
 export interface HostingConfigRow {
   venueId: number; venueName: string; sportId: number; sportName: string;
-  configured: boolean; enabled: boolean; minPlayers: number; maxPlayers: number; courts: number; slots: HostingConfigSlot[];
+  configured: boolean; enabled: boolean; minPlayers: number; maxPlayers: number; courts: number;
+  /** Total to collect for one hour (null = not set, so users cannot host this sport yet). */ targetPrice: number | null; disabledCounts: number[];
+  slots: HostingConfigSlot[];
 }
 export interface HostingSettings {
   enabled: boolean; minAdvanceHours: number; paymentWindowHours: number; maxAdvanceDays: number; notifyEmail: string;

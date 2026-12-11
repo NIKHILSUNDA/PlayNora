@@ -3,15 +3,15 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, X } from "lucide-react";
 import { buildBlock, durationLabel, label12 } from "@/lib/hosting";
 import type { HostingSlot } from "@/types/hosting";
-import { field, ring, rupees } from "./ui";
+import { field, ring } from "./ui";
 
 export type SlotState = "ok" | "soon" | "full";
 
-const toBlock = (s: HostingSlot) => ({ id: s.id, start: s.start, durationMinutes: s.durationMinutes, pricePerPerson: s.pricePerPerson });
+const toBlock = (s: HostingSlot) => ({ id: s.id, start: s.start, durationMinutes: s.durationMinutes });
 
 /**
  * Dropdown-style multi-select for time slots. Choose one slot, or several that run back-to-back: together they are ONE game
- * (first start, total length, summed price). The chosen slots are shown on the button and as removable chips.
+ * (first start, total length). The chosen slots are shown on the button and as removable chips.
  * Slots that start too soon (inside the minimum notice) or are already booked are listed but cannot be picked.
  */
 export default function SlotPicker({ slots, states, value, onChange, bad, id }: {
@@ -65,7 +65,7 @@ export default function SlotPicker({ slots, states, value, onChange, bad, id }: 
                     className={`flex w-full items-center gap-3 px-3.5 py-3 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-45 ${on ? "bg-brand/15" : "hover:bg-white/[.06]"}`}>
                     <span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded border ${on ? "border-brand bg-brand text-[#1a1200]" : "border-white/40"}`}>{on && <Check size={14} strokeWidth={3} />}</span>
                     <span className="min-w-0 flex-1"><b>{label12(s.start)} – {label12(s.end)}</b><span className="ml-2 text-xs text-white/55">{durationLabel(s.durationMinutes)}</span></span>
-                    <span className="shrink-0 text-xs font-bold">{st === "ok" ? `${rupees(s.pricePerPerson)}/person` : st === "full" ? "Booked" : "Too soon"}</span>
+                    <span className="shrink-0 text-xs font-bold">{st === "ok" ? "Available" : st === "full" ? "Booked" : "Too soon"}</span>
                   </button>
                 </li>
               );
@@ -94,7 +94,7 @@ export default function SlotPicker({ slots, states, value, onChange, bad, id }: 
               );
             })}
           </ul>
-          {block && <p className="mt-2 text-xs text-white/65">Game time <b className="text-white">{label12(block.start)} – {label12(block.end)}</b> ({durationLabel(block.durationMinutes)}) · <b className="text-white">{rupees(block.pricePerPerson)}</b> per person</p>}
+          {block && <p className="mt-2 text-xs text-white/65">Game time <b className="text-white">{label12(block.start)} – {label12(block.end)}</b> ({durationLabel(block.durationMinutes)})</p>}
         </div>
       )}
       <span className="sr-only" aria-live="polite">{block ? `Selected ${summary}` : ""}</span>

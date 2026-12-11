@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ChevronDown, Info } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { buildBlock, HOSTING_LEVELS } from "@/lib/hosting";
+import { allowedPlayerCounts, buildBlock, HOSTING_LEVELS, perPersonPrice } from "@/lib/hosting";
 import { hostingService } from "@/services/hosting";
 import type { HostedGame, HostingOptions } from "@/types/hosting";
 import { Err, field, option, PHONE_RE, PhoneInput, PlayerNames, resize, ring, rupees, Sheet, shortVenue, tenDigits } from "./ui";
@@ -48,11 +48,15 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   const venue = opts?.venues.find((v) => v.id === venueId);
   const sport = venue?.sports.find((s) => s.id === sportId);
   const chosen = sport ? slotIds.map((i) => sport.slots.find((s) => s.id === i)).filter((s): s is NonNullable<typeof s> => !!s) : [];
-  // Several slots chosen back-to-back make one game: first start, total length, summed price per person.
-  const block = chosen.length ? buildBlock(chosen.map((s) => ({ id: s.id, start: s.start, durationMinutes: s.durationMinutes, pricePerPerson: s.pricePerPerson }))).block : null;
+  // Several slots chosen back-to-back make one game: first start and total length.
+  const block = chosen.length ? buildBlock(chosen.map((s) => ({ id: s.id, start: s.start, durationMinutes: s.durationMinutes }))).block : null;
+  // Price per person = the sport's target price (scaled to the game length) / players in the game. The server recomputes it.
+  const counts = sport ? allowedPlayerCounts(sport.minPlayers, sport.maxPlayers, sport.disabledCounts) : [];
+  const minutes = block?.durationMinutes ?? 60;
+  const pricePer = sport && capacity ? perPersonPrice(sport.targetPrice, minutes, capacity) : 0;
   const today = istToday();
   const seats = players.length;
-  const total = block ? Math.round(block.pricePerPerson * 100 * seats) / 100 : 0;
+  const total = pricePer && block ? pricePer * seats : 0;
 
   // Which slots are already fully taken on the chosen date (the server re-checks on submit).
   useEffect(() => {
@@ -81,7 +85,8 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   const pickSport = (id: number, v = venue) => {
     setSportId(id); setSlotIds([]);
     const s = v?.sports.find((x) => x.id === id);
-    setCapacity(s ? Math.max(s.minPlayers, Math.min(s.maxPlayers, 10)) : 0);
+    const ok = s ? allowedPlayerCounts(s.minPlayers, s.maxPlayers, s.disabledCounts) : [];
+    setCapacity(ok.length ? ok.reduce((best, n) => (Math.abs(n - 10) < Math.abs(best - 10) ? n : best), ok[0]) : 0);
   };
   const setParty = (n: number) => setPlayers((p) => resize(p, n));
 
@@ -90,7 +95,7 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   if (!sportId) errs.sportId = "Choose a sport";
   if (!date) errs.date = "Choose a date";
   if (!slotsOk) errs.slotIds = date ? (slotIds.length ? "Choose available, back-to-back time slots" : "Choose at least one time slot") : "Pick a date first";
-  if (sport && (capacity < sport.minPlayers || capacity > sport.maxPlayers)) errs.totalSpots = `Choose ${sport.minPlayers} to ${sport.maxPlayers} players`;
+  if (sport && !counts.includes(capacity)) errs.totalSpots = `Choose ${sport.minPlayers} to ${sport.maxPlayers} players`;
   if (players.some((p) => p.trim().length < 2)) errs.players = seats === 1 ? "Enter your name" : "Enter a name for every player";
   if (seats > capacity && capacity > 0) errs.players = "Your group can’t be bigger than the game";
   if (title.trim().length < 3) errs.title = "Give your game a name (3+ characters)";
@@ -174,11 +179,22 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
 
           {sport && (
             <>
-              <div className="text-sm font-bold">Players in the game
-                <Select aria-label="Players in the game" value={capacity} onChange={(ev) => { const n = Number(ev.target.value); setCapacity(n); setPlayers((p) => (p.length > n ? resize(p, n) : p)); }}>
-                  {Array.from({ length: sport.maxPlayers - sport.minPlayers + 1 }, (_, i) => sport.minPlayers + i).map((n) => <option key={n} value={n} className={option}>{n} players</option>)}
-                </Select>
-                <span className="block text-xs font-normal text-white/55">PlayNora allows {sport.minPlayers} to {sport.maxPlayers} players for {sport.name} here. Others can join the remaining spots.</span>
+              <div className="text-sm font-bold" role="group" aria-labelledby="ch-n-label"><span id="ch-n-label">Players in the game</span>
+                <ul className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Number of players and price per person">
+                  {counts.map((n) => {
+                    const on = n === capacity;
+                    return (
+                      <li key={n}>
+                        <button type="button" aria-pressed={on} onClick={() => { setCapacity(n); setPlayers((p) => (p.length > n ? resize(p, n) : p)); }}
+                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition ${on ? "border-brand bg-brand/15" : "border-white/20 bg-white/[.04] hover:bg-white/10"}`}>
+                          <span className="block text-sm font-extrabold">{n} players</span>
+                          <span className="block text-xs font-normal text-white/70">{rupees(perPersonPrice(sport.targetPrice, minutes, n))} / person</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <span className="mt-1.5 block text-xs font-normal text-white/55">Pick the size of your game ({sport.minPlayers} to {sport.maxPlayers} players). The price per person is the game’s total split between everyone, so fewer players means a higher price each. Others can join the remaining spots.</span>
                 <Err id="ch-n" msg={e("totalSpots")} />
               </div>
               <div className="text-sm font-bold">Players you’re bringing
@@ -211,9 +227,9 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
           </label>
 
           <div className="rounded-xl bg-white/[.05] p-3.5 text-sm">
-            <div className="flex justify-between"><span className="text-white/70">{block ? `${rupees(block.pricePerPerson)} × ${seats} ${seats === 1 ? "person" : "people"}${chosen.length > 1 ? ` (${chosen.length} slots)` : ""}` : "Price per person"}</span><span>{block ? rupees(total) : "—"}</span></div>
-            <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total to pay after approval</span><span>{block ? rupees(total) : "—"}</span></div>
-            <p className="mt-2 text-xs text-white/55">Fixed per-person price set by PlayNora. Nothing is charged now: we review your request first, then email you a payment link.</p>
+            <div className="flex justify-between"><span className="text-white/70">{block && pricePer ? `${rupees(pricePer)} × ${seats} ${seats === 1 ? "person" : "people"}${chosen.length > 1 ? ` (${chosen.length} slots)` : ""}` : "Price per person"}</span><span>{block && pricePer ? rupees(total) : "—"}</span></div>
+            <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total to pay after approval</span><span>{block && pricePer ? rupees(total) : "—"}</span></div>
+            <p className="mt-2 text-xs text-white/55">Per-person price set by PlayNora. Nothing is charged now: we review your request first, then email you a payment link.</p>
           </div>
         </form>
       )}

@@ -11,7 +11,7 @@ export const hostingAdminApi = {
   settings: () => http<HostingSettings>("/admin/hosting/settings"),
   saveSettings: (b: Partial<HostingSettings>) => http<HostingSettings>("/admin/hosting/settings", { method: "PATCH", body: b }),
   config: () => http<HostingConfigRow[]>("/admin/hosting/config"),
-  saveSport: (b: { venueId: number; sportId: number; enabled: boolean; minPlayers: number; maxPlayers: number; courts: number }) => http<null>("/admin/hosting/config", { method: "PUT", body: b }),
-  saveSlot: (b: { id?: number; venueId: number; sportId: number; startTime: string; durationMinutes: number; pricePerPerson: number; active: boolean }) => http<null>("/admin/hosting/slots", { method: "PUT", body: b }),
+  saveSport: (b: { venueId: number; sportId: number; enabled: boolean; minPlayers: number; maxPlayers: number; courts: number; targetPrice: number | null; disabledCounts: number[] }) => http<null>("/admin/hosting/config", { method: "PUT", body: b }),
+  saveSlot: (b: { id?: number; venueId: number; sportId: number; startTime: string; durationMinutes: number; active: boolean }) => http<null>("/admin/hosting/slots", { method: "PUT", body: b }),
   deleteSlot: (id: number) => http<null>(`/admin/hosting/slots/${id}`, { method: "DELETE" }),
 };

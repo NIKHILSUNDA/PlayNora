@@ -40,12 +40,12 @@ export const hostingStatusLabel: Record<string, string> = {
 /** A game can run for at most this long (matches the database limit on hosted_games.duration_minutes). */
 export const MAX_BLOCK_MINUTES = 360;
 
-export interface BlockSlot { id: number; start: string; durationMinutes: number; pricePerPerson: number }
-export interface SlotBlock { ids: number[]; start: string; end: string; durationMinutes: number; pricePerPerson: number }
+export interface BlockSlot { id: number; start: string; durationMinutes: number }
+export interface SlotBlock { ids: number[]; start: string; end: string; durationMinutes: number }
 
 /**
  * Several chosen slots become ONE game: they must run back-to-back (each starts exactly when the previous one ends).
- * The game starts with the first slot, lasts as long as all of them together, and costs the sum of their per-person prices.
+ * The game starts with the first slot and lasts as long as all of them together (its price comes from the sport's target price, see perPersonPrice).
  * Used by the form (to validate as you pick) and by the server (never trusts the browser).
  */
 export function buildBlock(slots: BlockSlot[]): { block: SlotBlock | null; error: string | null } {
@@ -59,6 +59,24 @@ export function buildBlock(slots: BlockSlot[]): { block: SlotBlock | null; error
   }
   const durationMinutes = sorted.reduce((n, s) => n + s.durationMinutes, 0);
   if (durationMinutes > MAX_BLOCK_MINUTES) return { block: null, error: `A game can be at most ${MAX_BLOCK_MINUTES / 60} hours long` };
-  const paise = sorted.reduce((n, s) => n + Math.round(s.pricePerPerson * 100), 0);
-  return { block: { ids: sorted.map((s) => s.id), start: sorted[0].start, end: endTime(sorted[0].start, durationMinutes), durationMinutes, pricePerPerson: paise / 100 }, error: null };
+  return { block: { ids: sorted.map((s) => s.id), start: sorted[0].start, end: endTime(sorted[0].start, durationMinutes), durationMinutes }, error: null };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Target price: the admin sets the TOTAL to collect for one hour of a sport at a venue; the price per person is that total
+// divided by the number of players in the game (the host picks it between the admin's min and max).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Total to collect for a game of `durationMinutes`, in paise (the target is for 60 minutes, so a 90-minute game costs 1.5x). */
+export const gameTotalPaise = (targetPrice: number, durationMinutes: number): number => Math.round((targetPrice * 100 * durationMinutes) / 60);
+
+/**
+ * Price per person in whole rupees, rounded UP so the players always cover the target:
+ * 2000 / 4 players = 500; 3600 / 11 players = 328 (11 x 328 = 3608, never short of the target).
+ */
+export const perPersonPrice = (targetPrice: number, durationMinutes: number, players: number): number =>
+  players > 0 ? Math.ceil(Math.ceil(gameTotalPaise(targetPrice, durationMinutes) / players) / 100) : 0;
+
+/** Player counts a host may choose: min..max without the counts the admin switched off. */
+export const allowedPlayerCounts = (min: number, max: number, disabled: readonly number[] = []): number[] =>
+  Array.from({ length: Math.max(0, max - min + 1) }, (_, i) => min + i).filter((n) => !disabled.includes(n));
