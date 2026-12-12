@@ -30,10 +30,12 @@ export function checkCapacity(totalSpots: number, min: number, max: number): Rul
   return null;
 }
 
-/** Cleans a list of player names; returns an error when any is too short/long or the count does not match. */
-export function checkNames(names: string[], expected: number): { names: string[]; error: string | null } {
+/** Cleans a list of player names; returns an error when a required name is missing, any is too short/long, or the count does not match. */
+export function checkNames(names: string[], expected: number, required: number = expected): { names: string[]; error: string | null } {
   const clean = names.map((n) => n.replace(/\s+/g, " ").trim());
   if (clean.length !== expected) return { names: clean, error: `Enter a name for each of the ${expected} players` };
+  // Only the first `required` names must be filled in. An empty optional name becomes "Guest N" so every seat still has a label.
+  for (let i = required; i < clean.length; i++) if (clean[i] === "") clean[i] = `Guest ${i + 1}`;
   const bad = clean.findIndex((n) => n.length < NAME_MIN || n.length > NAME_MAX);
   if (bad >= 0) return { names: clean, error: `Player ${bad + 1}: enter a name of ${NAME_MIN}-${NAME_MAX} characters` };
   return { names: clean, error: null };

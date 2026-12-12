@@ -9,7 +9,13 @@ export const metadata: Metadata = pageMetadata({
   path: "/community",
 });
 
-const WHATSAPP_URL = "https://chat.whatsapp.com/CBL8fMPQkMm5lHvK3iFFom?s=sw&p=i&iam=2";
+/** One WhatsApp community per sport. */
+const COMMUNITIES = [
+  { sport: "Cricket", url: "https://chat.whatsapp.com/Ewq7EvyBiMFAnlCcCi54ZR?s=cl&p=i&iam=2" },
+  { sport: "Padel", url: "https://chat.whatsapp.com/I6BSCSk0uO9LvJfvK3HxGg?s=cl&p=i&iam=2" },
+  { sport: "Pickleball", url: "https://chat.whatsapp.com/BVJAshPRsWhBuVrR7tRTRD?s=cl&p=i&iam=2" },
+  { sport: "Football", url: "https://chat.whatsapp.com/LwACYr16ifXKExXXNvP14g?s=cl&p=i&iam=2" },
+] as const;
 
 const PERKS = [
   { icon: Users, label: "Meet players" },
@@ -40,10 +46,17 @@ export default function CommunityPage() {
               </li>
             ))}
           </ul>
-          <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" className="btn cm-pulse mt-9 !px-8 !py-4 text-sm max-sm:w-full">
-            <MessageCircle size={18} aria-hidden="true" />Join the Community
-          </a>
-          <p className="mt-3 text-xs text-white/55">Opens our WhatsApp community.</p>
+          <p className="mt-9 text-sm font-semibold">Pick your sport and join its community</p>
+          <ul className="mt-3 grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+            {COMMUNITIES.map(({ sport, url }) => (
+              <li key={sport}>
+                <a href={url} target="_blank" rel="noopener noreferrer" className="btn !px-6 !py-3.5 text-sm max-sm:w-full">
+                  <MessageCircle size={18} aria-hidden="true" />Join {sport} Community
+                </a>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-xs text-white/55">Each button opens that sport’s WhatsApp community.</p>
         </div>
         <CommunityOrbit />
       </div>

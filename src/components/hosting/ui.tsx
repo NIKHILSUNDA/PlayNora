@@ -81,14 +81,16 @@ export function Stepper({ value, min, max, onChange, label }: { value: number; m
 }
 
 /** One name field per player. Player 1 is labelled "You" when `firstIsYou`. Shows an error under the list. */
-export function PlayerNames({ names, onChange, firstIsYou = true, bad, errId }: { names: string[]; onChange: (n: string[]) => void; firstIsYou?: boolean; bad: boolean; errId: string }) {
+export function PlayerNames({ names, onChange, firstIsYou = true, othersOptional = false, bad, errId }: { names: string[]; onChange: (n: string[]) => void; firstIsYou?: boolean; /** Only player 1 must be named; the other fields may stay empty. */ othersOptional?: boolean; bad: boolean; errId: string }) {
+  // A field is marked wrong when it is empty and required, or when a typed name is too short.
+  const wrong = (n: string, i: number) => bad && (n.trim().length < 2 && !(othersOptional && i > 0 && n.trim() === ""));
   return (
     <div className="mt-1.5 space-y-2">
       {names.map((n, i) => (
-        <input key={i} value={n} maxLength={60} autoComplete={i === 0 ? "name" : "off"} aria-label={`Player ${i + 1} name`} aria-invalid={bad && n.trim().length < 2}
-          placeholder={i === 0 && firstIsYou ? "Your name" : `Player ${i + 1} name`}
+        <input key={i} value={n} maxLength={60} autoComplete={i === 0 ? "name" : "off"} aria-label={`Player ${i + 1} name`} aria-invalid={wrong(n, i)}
+          placeholder={i === 0 && firstIsYou ? "Your name" : `Player ${i + 1} name${othersOptional ? " (optional)" : ""}`}
           onChange={(e) => onChange(names.map((x, j) => (j === i ? e.target.value : x)))}
-          className={`${field} ${ring(bad && n.trim().length < 2)} font-normal`} />
+          className={`${field} ${ring(wrong(n, i))} font-normal`} />
       ))}
       <span id={errId} />
     </div>

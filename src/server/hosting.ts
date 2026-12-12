@@ -243,7 +243,8 @@ export async function createHostedGame(userId: string, input: CreateHostedInput)
   if (bad) throw fail(bad.field, bad.message);
   const seats = input.players.length;
   if (seats > input.totalSpots) throw fail("players", `Your group (${seats}) is bigger than the game (${input.totalSpots} players)`);
-  const names = checkNames(input.players, seats);
+  // Only the host's own name is needed; the people they bring may stay unnamed ("Guest 2", ...).
+  const names = checkNames(input.players, seats, 1);
   if (names.error) throw fail("players", names.error);
 
   const open = await one<{ n: number }>("select count(*) as n from hosted_games where host_user_id = $1 and status in ('PENDING_APPROVAL', 'AWAITING_PAYMENT')", [userId]);

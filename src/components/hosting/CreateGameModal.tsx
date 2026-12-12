@@ -104,7 +104,9 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   if (!timeOk) errs.startTime = !date ? "Pick a date first" : startTime ? "Choose a start time that is free and far enough ahead" : "Choose a start time";
   if (!endOk) errs.endTime = !startTime ? "Choose a start time first" : endTime ? "Choose an end time that is free" : "Choose an end time";
   if (sport && !tier) errs.totalSpots = "Choose the number of players";
-  if (players.some((p) => p.trim().length < 2)) errs.players = seats === 1 ? "Enter your name" : "Enter a name for every player";
+  // Only your own name is required. The people you bring can stay unnamed, but a name you do type must be at least 2 characters.
+  if (players[0].trim().length < 2) errs.players = "Enter your name";
+  else if (players.some((p, i) => i > 0 && p.trim() !== "" && p.trim().length < 2)) errs.players = "A player’s name needs at least 2 characters, or leave it empty";
   if (seats > capacity && capacity > 0) errs.players = "Your group can’t be bigger than the game";
   if (title.trim().length < 3) errs.title = "Give your game a name (3+ characters)";
   if (!PHONE_RE.test(phone)) errs.hostPhone = "Enter a valid 10-digit mobile number";
@@ -200,7 +202,7 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
             <>
               <div className="text-sm font-bold">Players in the game
                 <Select aria-label="Players in the game" value={capacity} onChange={(ev) => { const n = Number(ev.target.value); setCapacity(n); setPlayers((p) => (p.length > n ? resize(p, n) : p)); }}>
-                  {sport.tiers.map((t) => <option key={t.players} value={t.players} className={option}>{t.players} players · {rupees(t.pricePerPerson)}/hour</option>)}
+                  {sport.tiers.map((t) => <option key={t.players} value={t.players} className={option}>{t.players} players · {rupees(t.pricePerPerson)}/player</option>)}
                 </Select>
                 <span className="block text-xs font-normal text-white/55">The more players, the cheaper it is per person. Others can join the remaining spots.</span>
                 <Err id="ch-n" msg={e("totalSpots")} />
@@ -209,8 +211,8 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
                 <Select aria-label="Players you are bringing" value={seats} onChange={(ev) => setParty(Number(ev.target.value))}>
                   {Array.from({ length: Math.max(1, capacity) }, (_, i) => i + 1).map((n) => <option key={n} value={n} className={option}>{n} {n === 1 ? "player (just me)" : "players"}</option>)}
                 </Select>
-                <span className="block text-xs font-normal text-white/55">You pay for everyone in your group, including you. Add a name for each.</span>
-                <PlayerNames names={players} onChange={setPlayers} bad={tried && !!errs.players} errId="ch-p" />
+                <span className="block text-xs font-normal text-white/55">You pay for everyone in your group, including you. Only your own name is needed. Names of the others are optional.</span>
+                <PlayerNames names={players} onChange={setPlayers} othersOptional bad={tried && !!errs.players} errId="ch-p" />
                 <Err id="ch-p2" msg={e("players")} />
               </div>
             </>
@@ -235,7 +237,7 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
           </label>
 
           <div className="rounded-xl bg-white/[.05] p-3.5 text-sm">
-            <div className="flex justify-between"><span className="text-white/70">{tier && minutes > 0 ? `${rupees(perPerson)} × ${seats} ${seats === 1 ? "person" : "people"}${minutes !== 60 ? ` (${rupees(tier.pricePerPerson)}/hour × ${minutes / 60} hours)` : ""}` : "Price per person"}</span><span>{tier && minutes > 0 ? rupees(total) : "—"}</span></div>
+            <div className="flex justify-between"><span className="text-white/70">{tier && minutes > 0 ? `${rupees(perPerson)} × ${seats} ${seats === 1 ? "person" : "people"}${minutes !== 60 ? ` (${rupees(tier.pricePerPerson)}/player/hour × ${minutes / 60} hours)` : ""}` : "Price per person"}</span><span>{tier && minutes > 0 ? rupees(total) : "—"}</span></div>
             <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total to pay after approval</span><span>{tier && minutes > 0 ? rupees(total) : "—"}</span></div>
             <p className="mt-2 text-xs text-white/55">Price per person depends on the number of players in the game. Nothing is charged now: we review your request first, then email you a payment link.</p>
           </div>

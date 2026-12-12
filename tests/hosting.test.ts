@@ -53,6 +53,11 @@ test("every player needs a name, and the count must match the seats", () => {
   assert.match(checkNames(["Asha", "V"], 2).error!, /Player 2/);
   assert.match(checkNames(["", "Vikram"], 2).error!, /Player 1/);
   assert.ok(checkNames(["x".repeat(61)], 1).error);
+  // Creating a game: only the host's own name is required, the others are optional
+  assert.deepEqual(checkNames(["Asha", "", ""], 3, 1), { names: ["Asha", "Guest 2", "Guest 3"], error: null });
+  assert.deepEqual(checkNames(["Asha", "Vikram", ""], 3, 1).names, ["Asha", "Vikram", "Guest 3"]);
+  assert.match(checkNames(["", "Vikram"], 2, 1).error!, /Player 1/, "the host's own name is still required");
+  assert.match(checkNames(["Asha", "V"], 2, 1).error!, /Player 2/, "a name that is typed must still be valid");
 });
 
 test("seats left = capacity - host group - confirmed joins - unexpired holds, never negative", () => {
@@ -189,4 +194,12 @@ test("migration 012 replaces slots with a players -> price table and seeds every
 test("migration 013 adds a start / end window per hosting sport, and the options use it", () => {
   assert.match(read("db/migrations/013_hosting_sport_hours.sql"), /ADD COLUMN start_time TIME/);
   assert.match(read("src/server/hosting.ts"), /coalesce\(hs\.start_time, v\.open_time\)/);
+});
+
+test("creating a game needs only the host's name, and the community page has one link per sport", () => {
+  assert.match(read("src/server/hosting.ts"), /checkNames\(input\.players, seats, 1\)/);
+  const page = read("src/app/community/page.tsx");
+  for (const id of ["Ewq7EvyBiMFAnlCcCi54ZR", "I6BSCSk0uO9LvJfvK3HxGg", "BVJAshPRsWhBuVrR7tRTRD", "LwACYr16ifXKExXXNvP14g"]) assert.ok(page.includes(id), id);
+  assert.ok(!page.includes("CBL8fMPQkMm5lHvK3iFFom"), "the old single link is gone");
+  assert.match(read("src/components/hosting/CreateGameModal.tsx"), /\/player<\/option>/);
 });
