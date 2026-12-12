@@ -20,16 +20,20 @@ export interface HostedGame {
   payBy?: string | null; adminNote?: string | null; createdAt?: string;
 }
 
-export interface HostingSlot { id: number; start: string; end: string; durationMinutes: number; pricePerPerson: number }
-export interface HostingSportOption { id: number; name: string; minPlayers: number; maxPlayers: number; slots: HostingSlot[] }
-export interface HostingVenueOption { id: number; name: string; location: string; image: string; sports: HostingSportOption[] }
+/** What one person pays per HOUR of play when the game has `players` players. */
+export interface HostingTier { players: number; pricePerPerson: number }
+export interface HostingSportOption { id: number; name: string; minPlayers: number; maxPlayers: number; tiers: HostingTier[] }
+/** openTime / closeTime are HH:MM (India time); a game must start and end inside them. */
+export interface HostingVenueOption { id: number; name: string; location: string; image: string; openTime: string; closeTime: string; sports: HostingSportOption[] }
 export interface HostingOptions {
   enabled: boolean; minAdvanceHours: number; maxAdvanceDays: number; maxSeatsPerJoin: number; venues: HostingVenueOption[];
 }
 
 export interface CreateHostedInput {
-  venueId: number; sportId: number; /** One or more back-to-back slots = one game. */ slotIds: number[]; date: string;
-  /** Capacity of the game (inside the admin's min..max). */ totalSpots: number;
+  venueId: number; sportId: number; date: string;
+  /** HH:MM, inside the venue's opening hours. */ startTime: string;
+  /** Whole hours, 1..6. */ hours: number;
+  /** Players in the game: must be one of the player counts the admin priced. */ totalSpots: number;
   /** Names of everyone the host brings, host first. Its length is the number of seats the host pays for. */ players: string[];
   title: string; level: string; description: string; hostPhone: string;
 }
@@ -55,11 +59,14 @@ export interface AdminHostedGame extends HostedGame {
 export interface AdminHostedPage {
   items: AdminHostedGame[]; total: number; page: number; pageSize: number; counts: Record<string, number>;
 }
-export interface HostingConfigSlot { id: number; startTime: string; endTime: string; durationMinutes: number; pricePerPerson: number; active: boolean }
+/** Price per person (for one hour) when the game has `players` players. */
+export interface HostingConfigPrice { players: number; pricePerPerson: number; active: boolean }
+/** Busy windows on a date: every court of the venue + sport is already held by another hosted game between start and end (HH:MM). */
+export interface HostingBusyWindow { start: string; end: string }
 /** One venue + sport and what the admin allows for it. `configured` is false until the admin saves it once. */
 export interface HostingConfigRow {
   venueId: number; venueName: string; sportId: number; sportName: string;
-  configured: boolean; enabled: boolean; minPlayers: number; maxPlayers: number; courts: number; slots: HostingConfigSlot[];
+  configured: boolean; enabled: boolean; minPlayers: number; maxPlayers: number; courts: number; prices: HostingConfigPrice[];
 }
 export interface HostingSettings {
   enabled: boolean; minAdvanceHours: number; paymentWindowHours: number; maxAdvanceDays: number; notifyEmail: string;

@@ -12,9 +12,9 @@ import { platform } from "./settings";
 import { hm, label, plusMinutes, toPaise } from "./time";
 import { PHONE_RULE } from "./validate";
 import { venueName } from "../lib/venueName";
-import { buildBlock, endTime, HOSTING_LEVELS, MAX_SEATS_PER_JOIN, TIME_RE } from "../lib/hosting";
+import { fitsOpeningHours, gamePricePerPerson, HOSTING_LEVELS, MAX_GAME_HOURS, MAX_SEATS_PER_JOIN, splitPrice, START_STEP_MINUTES, TIME_RE, toMinutes } from "../lib/hosting";
 import type {
-  AdminHostedGame, AdminHostedPage, CreateHostedInput, HostedGame, HostedPaymentOrder, HostedStatus, HostingConfigRow, HostingOptions,
+  AdminHostedGame, AdminHostedPage, CreateHostedInput, HostedGame, HostedPaymentOrder, HostedStatus, HostingBusyWindow, HostingConfigRow, HostingOptions,
   HostingSettings, MyHosting,
 } from "../types/hosting";
 
@@ -134,37 +134,47 @@ export async function hostingOptions(): Promise<HostingOptions> {
   const s = await hostingSettings();
   const base = { enabled: s.enabled, minAdvanceHours: s.minAdvanceHours, maxAdvanceDays: s.maxAdvanceDays, maxSeatsPerJoin: MAX_SEATS_PER_JOIN };
   if (!s.enabled) return { ...base, venues: [] };
-  const list = await rows<{ venue_id: number; name: string; location: string; image: string; sport_id: number; sport: string; min_players: number; max_players: number; slot_id: number; start_time: string; duration_minutes: number; price_per_person: number }>(
-    `select v.id as venue_id, v.name, v.location, v.image, s.id as sport_id, s.name as sport, hs.min_players, hs.max_players,
-            sl.id as slot_id, sl.start_time, sl.duration_minutes, sl.price_per_person
+  // One row per player count the admin priced (inside the sport's min..max and switched on).
+  const list = await rows<{ venue_id: number; name: string; location: string; image: string; open_time: string; close_time: string; sport_id: number; sport: string; min_players: number; max_players: number; players: number; price_per_person: number }>(
+    `select v.id as venue_id, v.name, v.location, v.image, v.open_time, v.close_time, s.id as sport_id, s.name as sport, hs.min_players, hs.max_players,
+            pp.players, pp.price_per_person
        from hosting_sports hs
        join venues v on v.id = hs.venue_id and v.status = 'ACTIVE'
        join sports s on s.id = hs.sport_id and s.status = 'ACTIVE'
        join venue_sports vs on vs.venue_id = hs.venue_id and vs.sport_id = hs.sport_id
-       join hosting_slots sl on sl.venue_id = hs.venue_id and sl.sport_id = hs.sport_id and sl.active
-      where hs.active order by v.name, s.id, sl.start_time`);
+       join hosting_player_prices pp on pp.venue_id = hs.venue_id and pp.sport_id = hs.sport_id and pp.active
+                                    and pp.players between hs.min_players and hs.max_players
+      where hs.active order by v.name, s.id, pp.players`);
   const venues = new Map<number, HostingOptions["venues"][number]>();
   for (const r of list) {
-    const v = venues.get(r.venue_id) ?? { id: r.venue_id, name: r.name, location: r.location, image: r.image, sports: [] };
+    const v = venues.get(r.venue_id) ?? { id: r.venue_id, name: r.name, location: r.location, image: r.image, openTime: hm(r.open_time), closeTime: hm(r.close_time), sports: [] };
     let sp = v.sports.find((x) => x.id === r.sport_id);
-    if (!sp) { sp = { id: r.sport_id, name: r.sport, minPlayers: r.min_players, maxPlayers: r.max_players, slots: [] }; v.sports.push(sp); }
-    const start = hm(r.start_time);
-    sp.slots.push({ id: r.slot_id, start, end: endTime(start, r.duration_minutes), durationMinutes: r.duration_minutes, pricePerPerson: r.price_per_person });
+    if (!sp) { sp = { id: r.sport_id, name: r.sport, minPlayers: r.min_players, maxPlayers: r.max_players, tiers: [] }; v.sports.push(sp); }
+    sp.tiers.push({ players: r.players, pricePerPerson: r.price_per_person });
     venues.set(r.venue_id, v);
   }
   return { ...base, venues: [...venues.values()] };
 }
 
-/** Slot ids that are already fully taken on `date` (every court is held by another hosted game), so the form can grey them out. */
-export async function hostingAvailability(venueId: number, sportId: number, date: string): Promise<{ fullSlotIds: number[] }> {
+/** Times on `date` when every court of this venue + sport is already held by another hosted game, so the form can warn early. */
+export async function hostingAvailability(venueId: number, sportId: number, date: string): Promise<{ busy: HostingBusyWindow[] }> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw fail("date", "Choose a valid date");
-  const r = await rows<{ id: number }>(
-    `select sl.id from hosting_slots sl join hosting_sports hs on hs.venue_id = sl.venue_id and hs.sport_id = sl.sport_id
-      where sl.venue_id = $1 and sl.sport_id = $2 and sl.active
-        and (select count(*) from hosted_games g where g.venue_id = sl.venue_id and g.sport_id = sl.sport_id and g.status in ('AWAITING_PAYMENT', 'LIVE')
-               and ${START} < (($3::date + sl.start_time + make_interval(mins => sl.duration_minutes)) at time zone 'Asia/Kolkata')
-               and ${END} > (($3::date + sl.start_time) at time zone 'Asia/Kolkata')) >= hs.courts`, [venueId, sportId, date]);
-  return { fullSlotIds: r.map((x) => x.id) };
+  const hs = await one<{ courts: number }>("select courts from hosting_sports where venue_id = $1 and sport_id = $2", [venueId, sportId]);
+  if (!hs) return { busy: [] };
+  const games = await rows<{ s: string; e: string }>(
+    `select to_char(${START} at time zone 'Asia/Kolkata', 'HH24:MI') as s, to_char(${END} at time zone 'Asia/Kolkata', 'HH24:MI') as e
+       from hosted_games g
+      where g.venue_id = $1 and g.sport_id = $2 and g.status in ('AWAITING_PAYMENT', 'LIVE') and g.game_date = $3::date`, [venueId, sportId, date]);
+  // A time is busy when at least `courts` games overlap it. Check every 30-minute step of the day.
+  const busy: HostingBusyWindow[] = [];
+  const at = (m: number) => games.filter((g) => toMinutes(g.s) <= m && (toMinutes(g.e) === 0 ? 1440 : toMinutes(g.e)) > m).length >= hs.courts;
+  let from = -1;
+  for (let m = 0; m <= 1440; m += START_STEP_MINUTES) {
+    const b = m < 1440 && at(m);
+    if (b && from < 0) from = m;
+    if (!b && from >= 0) { const f = (x: number) => `${String(Math.floor(x / 60) % 24).padStart(2, "0")}:${String(x % 60).padStart(2, "0")}`; busy.push({ start: f(from), end: f(m) }); from = -1; }
+  }
+  return { busy };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -175,8 +185,9 @@ const personName = z.string({ required_error: "Enter a name" }).trim().min(2, "E
 export const createHostedSchema = z.object({
   venueId: z.number({ required_error: "Choose a venue" }).int().positive(),
   sportId: z.number({ required_error: "Choose a sport" }).int().positive(),
-  slotIds: z.array(z.number().int().positive(), { required_error: "Choose a time slot" }).min(1, "Choose at least one time slot").max(12, "Too many time slots"),
   date: z.string({ required_error: "Choose a date" }).regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid date"),
+  startTime: z.string({ required_error: "Choose a start time" }).regex(TIME_RE, "Choose a valid start time"),
+  hours: z.number({ required_error: "Choose how many hours" }).int().min(1, "At least 1 hour").max(MAX_GAME_HOURS, `At most ${MAX_GAME_HOURS} hours`),
   totalSpots: z.number({ required_error: "Choose the number of players" }).int().min(2).max(100),
   players: z.array(personName, { required_error: "Enter the players you are bringing" }).min(1, "At least one player (you)").max(100),
   title: z.string({ required_error: "Give your game a name" }).trim().min(3, "Give your game a name (3+ characters)").max(80),
@@ -203,28 +214,30 @@ export async function createHostedGame(userId: string, input: CreateHostedInput)
   if (!s.enabled) throw new ApiError("MAINTENANCE", "Hosting is temporarily unavailable. Please try again later.");
   await expireHosted();
 
-  // Everything about the game (time, length, price, allowed players) comes from the admin's slots, never from the client.
-  // Several slots are allowed when they run back-to-back: they become one game (first start, total length, summed price).
-  const slotIds = [...new Set(input.slotIds)];
-  const found = await rows<{ id: number; start_time: string; duration_minutes: number; price_per_person: number; min_players: number; max_players: number; courts: number }>(
-    `select sl.id, sl.start_time, sl.duration_minutes, sl.price_per_person, hs.min_players, hs.max_players, hs.courts
-       from hosting_slots sl
-       join hosting_sports hs on hs.venue_id = sl.venue_id and hs.sport_id = sl.sport_id and hs.active
-       join venues v on v.id = sl.venue_id and v.status = 'ACTIVE'
-       join sports s on s.id = sl.sport_id and s.status = 'ACTIVE'
-       join venue_sports vs on vs.venue_id = sl.venue_id and vs.sport_id = sl.sport_id
-      where sl.id = any($1::bigint[]) and sl.venue_id = $2 and sl.sport_id = $3 and sl.active`, [slotIds, input.venueId, input.sportId]);
-  if (found.length !== slotIds.length) throw fail("slotIds", "A chosen time slot is not available for hosting");
-  const built = buildBlock(found.map((r) => ({ id: r.id, start: hm(r.start_time), durationMinutes: r.duration_minutes, pricePerPerson: r.price_per_person })));
-  if (!built.block) throw fail("slotIds", built.error ?? "Choose valid time slots");
-  const block = built.block;
-  const startTime = block.start;
-  const slot = { min_players: found[0].min_players, max_players: found[0].max_players, courts: found[0].courts, duration_minutes: block.durationMinutes, price_per_person: block.pricePerPerson };
+  // The price comes from the admin's player-count table, the opening hours from the venue: never from the client.
+  const cfg = await one<{ min_players: number; max_players: number; courts: number; open_time: string; close_time: string; hour_price: number | null }>(
+    `select hs.min_players, hs.max_players, hs.courts, v.open_time, v.close_time,
+            (select pp.price_per_person from hosting_player_prices pp where pp.venue_id = hs.venue_id and pp.sport_id = hs.sport_id and pp.players = $3 and pp.active) as hour_price
+       from hosting_sports hs
+       join venues v on v.id = hs.venue_id and v.status = 'ACTIVE'
+       join sports s on s.id = hs.sport_id and s.status = 'ACTIVE'
+       join venue_sports vs on vs.venue_id = hs.venue_id and vs.sport_id = hs.sport_id
+      where hs.venue_id = $1 and hs.sport_id = $2 and hs.active`, [input.venueId, input.sportId, input.totalSpots]);
+  if (!cfg) throw fail("sportId", "This sport is not available for hosting at this venue");
+  const cap = checkCapacity(input.totalSpots, cfg.min_players, cfg.max_players);
+  if (cap) throw fail(cap.field, cap.message);
+  if (cfg.hour_price === null) throw fail("totalSpots", `A game of ${input.totalSpots} players is not available here. Choose another number of players.`);
+  const startTime = input.startTime;
+  if (!fitsOpeningHours(hm(cfg.open_time), hm(cfg.close_time), startTime, input.hours)) {
+    throw fail("startTime", `The game must start and end between ${label(cfg.open_time)} and ${label(cfg.close_time)}, when the venue is open`);
+  }
+  if (toMinutes(startTime) % START_STEP_MINUTES !== 0) throw fail("startTime", "Choose a start time on the hour or half hour");
+  const durationMinutes = input.hours * 60;
+  const pricePerPerson = gamePricePerPerson(cfg.hour_price, input.hours);
+  const slot = { courts: cfg.courts, duration_minutes: durationMinutes, price_per_person: pricePerPerson };
 
   const bad = checkHostWindow({ date: input.date, startTime }, s);
   if (bad) throw fail(bad.field, bad.message);
-  const cap = checkCapacity(input.totalSpots, slot.min_players, slot.max_players);
-  if (cap) throw fail(cap.field, cap.message);
   const seats = input.players.length;
   if (seats > input.totalSpots) throw fail("players", `Your group (${seats}) is bigger than the game (${input.totalSpots} players)`);
   const names = checkNames(input.players, seats);
@@ -236,7 +249,7 @@ export async function createHostedGame(userId: string, input: CreateHostedInput)
   const start = gameStart(input.date, startTime);
   const end = gameEnd(input.date, startTime, slot.duration_minutes);
   if ((await courtsInUse(undefined, input.venueId, input.sportId, start, end)) >= slot.courts) {
-    throw new ApiError("SLOT_UNAVAILABLE", "One of the chosen slots is already taken on that date. Please pick other slots or another date.");
+    throw new ApiError("SLOT_UNAVAILABLE", "That time is already taken on this date. Please pick another time or date.");
   }
 
   const amount = hostingAmount(slot.price_per_person, seats);
@@ -244,10 +257,10 @@ export async function createHostedGame(userId: string, input: CreateHostedInput)
   for (let attempt = 0; attempt < 4 && !id; attempt++) {
     try {
       id = (await one<{ id: number }>(
-        `insert into hosted_games (reference, host_user_id, venue_id, sport_id, slot_id, title, description, level, game_date, start_time, duration_minutes,
+        `insert into hosted_games (reference, host_user_id, venue_id, sport_id, title, description, level, game_date, start_time, duration_minutes,
                                    total_spots, host_name, host_phone, host_seats, host_players, price_per_person, amount)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18) returning id`,
-        [newRef(), userId, input.venueId, input.sportId, block.ids[0], input.title, input.description, input.level, input.date, startTime, slot.duration_minutes,
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16, $17) returning id`,
+        [newRef(), userId, input.venueId, input.sportId, input.title, input.description, input.level, input.date, startTime, slot.duration_minutes,
          input.totalSpots, names.names[0], input.hostPhone, seats, JSON.stringify(names.names), slot.price_per_person.toFixed(2), amount.toFixed(2)]))!.id;
     } catch (e) { if (!isUniqueViolation(e) || attempt === 3) throw e; }
   }
@@ -699,15 +712,12 @@ export async function adminHostingConfig(): Promise<HostingConfigRow[]> {
        from venue_sports vs join venues v on v.id = vs.venue_id join sports s on s.id = vs.sport_id
        left join hosting_sports hs on hs.venue_id = vs.venue_id and hs.sport_id = vs.sport_id
       where v.status = 'ACTIVE' order by v.name, s.id`);
-  const slots = await rows<{ id: number; venue_id: number; sport_id: number; start_time: string; duration_minutes: number; price_per_person: number; active: boolean }>(
-    "select id, venue_id, sport_id, start_time, duration_minutes, price_per_person, active from hosting_slots order by start_time");
+  const prices = await rows<{ venue_id: number; sport_id: number; players: number; price_per_person: number; active: boolean }>(
+    "select venue_id, sport_id, players, price_per_person, active from hosting_player_prices order by players");
   return list.map((r) => ({
     venueId: r.venue_id, venueName: r.venue_name, sportId: r.sport_id, sportName: r.sport_name, configured: r.configured, enabled: r.active,
     minPlayers: r.min_players, maxPlayers: r.max_players, courts: r.courts,
-    slots: slots.filter((x) => x.venue_id === r.venue_id && x.sport_id === r.sport_id).map((x) => {
-      const start = hm(x.start_time);
-      return { id: x.id, startTime: start, endTime: endTime(start, x.duration_minutes), durationMinutes: x.duration_minutes, pricePerPerson: x.price_per_person, active: x.active };
-    }),
+    prices: prices.filter((x) => x.venue_id === r.venue_id && x.sport_id === r.sport_id).map((x) => ({ players: x.players, pricePerPerson: x.price_per_person, active: x.active })),
   }));
 }
 
@@ -727,35 +737,55 @@ export async function saveSportConfig(p: z.infer<typeof sportConfigSchema>): Pro
     [p.venueId, p.sportId, p.minPlayers, p.maxPlayers, p.courts, p.enabled]);
 }
 
-export const slotSchema = z.object({
-  id: z.number().int().positive().optional(),
+/** One row of "players -> price per person (for one hour)". `previousPlayers` moves an existing row to a new player count. */
+export const priceSchema = z.object({
   venueId: z.number().int().positive(), sportId: z.number().int().positive(),
-  startTime: z.string({ required_error: "Choose a start time" }).regex(TIME_RE, "Choose a valid start time"),
-  durationMinutes: z.number({ required_error: "Choose a duration" }).int().min(30, "At least 30 minutes").max(360, "At most 6 hours"),
+  players: z.number({ required_error: "Choose the number of players" }).int().min(2, "At least 2 players").max(100, "At most 100 players"),
+  previousPlayers: z.number().int().min(2).max(100).optional(),
   pricePerPerson: z.number({ required_error: "Enter a price" }).min(1, "Price must be at least ₹1").max(100000, "Price is too high"),
   active: z.boolean().default(true),
 });
 
-export async function saveSlot(p: z.infer<typeof slotSchema>): Promise<void> {
-  const cfg = await one("select 1 as ok from hosting_sports where venue_id = $1 and sport_id = $2", [p.venueId, p.sportId]);
-  if (!cfg) throw fail("startTime", "Save the players and courts for this sport first, then add slots");
-  try {
-    if (p.id) {
-      const n = await exec("update hosting_slots set start_time = $2, duration_minutes = $3, price_per_person = $4, active = $5, updated_at = now() where id = $1 and venue_id = $6 and sport_id = $7",
-        [p.id, p.startTime, p.durationMinutes, p.pricePerPerson.toFixed(2), p.active, p.venueId, p.sportId]);
-      if (n === 0) throw new ApiError("NOT_FOUND", "Slot not found");
-    } else {
-      await exec("insert into hosting_slots (venue_id, sport_id, start_time, duration_minutes, price_per_person, active) values ($1, $2, $3, $4, $5, $6)",
-        [p.venueId, p.sportId, p.startTime, p.durationMinutes, p.pricePerPerson.toFixed(2), p.active]);
+export async function savePlayerPrice(p: z.infer<typeof priceSchema>): Promise<void> {
+  const cfg = await one<{ min_players: number; max_players: number }>("select min_players, max_players from hosting_sports where venue_id = $1 and sport_id = $2", [p.venueId, p.sportId]);
+  if (!cfg) throw fail("players", "Save the min / max players for this sport first");
+  if (p.players < cfg.min_players || p.players > cfg.max_players) throw fail("players", `Choose between ${cfg.min_players} and ${cfg.max_players} players`);
+  const price = p.pricePerPerson.toFixed(2);
+  await tx(async (c) => {
+    if (p.previousPlayers !== undefined && p.previousPlayers !== p.players) {
+      const n = await exec("update hosting_player_prices set players = $4, price_per_person = $5, active = $6, updated_at = now() where venue_id = $1 and sport_id = $2 and players = $3",
+        [p.venueId, p.sportId, p.previousPlayers, p.players, price, p.active], c).catch((e) => { if (isUniqueViolation(e)) throw fail("players", `${p.players} players already has a price`); throw e; });
+      if (n === 0) throw new ApiError("NOT_FOUND", "This price row no longer exists. Refresh the page.");
+      return;
     }
-  } catch (e) {
-    if (isUniqueViolation(e)) throw fail("startTime", "A slot starting at this time already exists");
-    throw e;
-  }
+    await exec(
+      `insert into hosting_player_prices (venue_id, sport_id, players, price_per_person, active) values ($1, $2, $3, $4, $5)
+       on conflict (venue_id, sport_id, players) do update set price_per_person = excluded.price_per_person, active = excluded.active, updated_at = now()`,
+      [p.venueId, p.sportId, p.players, price, p.active], c);
+  });
 }
 
-/** Existing games keep their own copy of the time, length and price, so deleting a slot never changes them. */
-export async function deleteSlot(id: number): Promise<void> {
-  const n = await exec("delete from hosting_slots where id = $1", [id]);
-  if (n === 0) throw new ApiError("NOT_FOUND", "Slot not found");
+/** Games that already exist keep their own copy of the price, so deleting a row never changes them. */
+export async function deletePlayerPrice(venueId: number, sportId: number, players: number): Promise<void> {
+  const n = await exec("delete from hosting_player_prices where venue_id = $1 and sport_id = $2 and players = $3", [venueId, sportId, players]);
+  if (n === 0) throw new ApiError("NOT_FOUND", "Price row not found");
+}
+
+/** Fills one row per player count from min to max: price per person = what the venue charges for an hour / players, rounded up. */
+export const fillSchema = z.object({
+  venueId: z.number().int().positive(), sportId: z.number().int().positive(),
+  venueTotal: z.number({ required_error: "Enter the venue price per hour" }).min(1, "Price must be at least ₹1").max(1_000_000, "Price is too high"),
+});
+
+export async function fillPlayerPrices(p: z.infer<typeof fillSchema>): Promise<void> {
+  const cfg = await one<{ min_players: number; max_players: number }>("select min_players, max_players from hosting_sports where venue_id = $1 and sport_id = $2", [p.venueId, p.sportId]);
+  if (!cfg) throw fail("venueTotal", "Save the min / max players for this sport first");
+  await tx(async (c) => {
+    for (let n = cfg.min_players; n <= cfg.max_players; n++) {
+      await exec(
+        `insert into hosting_player_prices (venue_id, sport_id, players, price_per_person, active) values ($1, $2, $3, $4, true)
+         on conflict (venue_id, sport_id, players) do update set price_per_person = excluded.price_per_person, updated_at = now()`,
+        [p.venueId, p.sportId, n, splitPrice(p.venueTotal, n).toFixed(2)], c);
+    }
+  });
 }

@@ -5,7 +5,7 @@ import RequestsTab from "@/components/admin/hosting/RequestsTab";
 import SettingsTab from "@/components/admin/hosting/SettingsTab";
 import PageHeader from "@/components/admin/ui/PageHeader";
 
-const TABS = [["requests", "Requests"], ["plan", "Players, slots & prices"], ["settings", "Settings"]] as const;
+const TABS = [["requests", "Requests"], ["plan", "Players & prices"], ["settings", "Settings"]] as const;
 
 export default function HostingAdminPage() {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("requests");

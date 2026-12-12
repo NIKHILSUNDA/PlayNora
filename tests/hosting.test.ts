@@ -1,8 +1,9 @@
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { checkCapacity, checkHostWindow, checkNames, gameEnd, gameStart, hostingAmount, isPayable, payDeadline, seatsLeft } from "../src/server/hostingRules";
-import { buildBlock, durationLabel, endTime, hostingStatusLabel, label12, MAX_SEATS_PER_JOIN } from "../src/lib/hosting";
+import { durationLabel, endTime, fitsOpeningHours, gamePricePerPerson, hostingStatusLabel, label12, MAX_SEATS_PER_JOIN, splitPrice, startTimes } from "../src/lib/hosting";
 import { esc, mail } from "../src/server/hostingMail";
 
 const limits = { minAdvanceHours: 4, maxAdvanceDays: 30 };
@@ -14,15 +15,15 @@ const read = (rel: string) => readFileSync(new URL(`../${rel}`, import.meta.url)
 test("a game must be created at least 4 hours before its slot starts (IST)", () => {
   assert.equal(checkHostWindow(req({ startTime: "14:00" }), limits, now), null, "exactly 4h ahead is allowed");
   assert.equal(checkHostWindow(req({ startTime: "14:30" }), limits, now), null, "4.5h ahead is allowed");
-  assert.equal(checkHostWindow(req({ startTime: "13:30" }), limits, now)?.field, "slotIds", "3.5h ahead is rejected");
+  assert.equal(checkHostWindow(req({ startTime: "13:30" }), limits, now)?.field, "startTime", "3.5h ahead is rejected");
   assert.match(checkHostWindow(req({ startTime: "12:00" }), limits, now)!.message, /at least 4 hours/);
-  assert.equal(checkHostWindow(req({ date: "2026-12-09", startTime: "18:00" }), limits, now)?.field, "slotIds", "past is rejected");
+  assert.equal(checkHostWindow(req({ date: "2026-12-09", startTime: "18:00" }), limits, now)?.field, "startTime", "past is rejected");
   assert.equal(checkHostWindow(req({ date: "2026-12-11", startTime: "06:00" }), limits, now), null, "tomorrow morning is fine");
 });
 
 test("the minimum notice and max days come from the admin's settings", () => {
   const strict = { ...limits, minAdvanceHours: 12 };
-  assert.equal(checkHostWindow(req({ startTime: "20:00" }), strict, now)?.field, "slotIds");
+  assert.equal(checkHostWindow(req({ startTime: "20:00" }), strict, now)?.field, "startTime");
   assert.equal(checkHostWindow(req({ date: "2026-12-11", startTime: "06:00" }), strict, now), null);
   assert.equal(checkHostWindow(req({ date: "2027-01-09", startTime: "10:00" }), limits, now), null, "day 30 is allowed");
   assert.equal(checkHostWindow(req({ date: "2027-01-10", startTime: "10:00" }), limits, now)?.field, "date", "day 31 is rejected");
@@ -105,7 +106,7 @@ test("migration 010 and the code agree on limits and tables", () => {
 
 test("no code still uses the removed per-hour model", () => {
   const walk = (dir: string): string[] => readdirSync(dir).flatMap((n) => { const f = `${dir}/${n}`; return statSync(f).isDirectory() ? walk(f) : /\.(ts|tsx)$/.test(f) ? [f] : []; });
-  const root = new URL("../src/", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../src/", import.meta.url));
   // Only Hosting files: venues keep their own, unrelated pricePerHour field.
   for (const f of walk(root).filter((x) => /hosting/i.test(x))) {
     const src = readFileSync(f, "utf8");
@@ -115,7 +116,7 @@ test("no code still uses the removed per-hour model", () => {
 
 test("hosting routes are authorised: user routes require a user, admin routes require an admin", () => {
   const walk = (dir: string): string[] => readdirSync(dir).flatMap((n) => { const f = `${dir}/${n}`; return statSync(f).isDirectory() ? walk(f) : f.endsWith("route.ts") ? [f] : []; });
-  const root = new URL("../src/app/api/v1/", import.meta.url).pathname;
+  const root = fileURLToPath(new URL("../src/app/api/v1/", import.meta.url));
   for (const f of walk(`${root}admin/hosting`)) assert.match(readFileSync(f, "utf8"), /requireAdmin\(req\)/, `${f} must require an admin`);
   const open = new Set(["hosting/options/route.ts", "hosting/availability/route.ts"]);
   for (const f of walk(`${root}hosting`)) {
@@ -127,43 +128,47 @@ test("hosting routes are authorised: user routes require a user, admin routes re
   }
 });
 
-const slot = (id: number, start: string, durationMinutes = 60, pricePerPerson = 300) => ({ id, start, durationMinutes, pricePerPerson });
-
-test("one slot is a game on its own", () => {
-  const r = buildBlock([slot(1, "18:00")]);
-  assert.deepEqual(r.block, { ids: [1], start: "18:00", end: "19:00", durationMinutes: 60, pricePerPerson: 300 });
-  assert.equal(r.error, null);
+test("price per person = venue price per hour / players, rounded UP to a whole rupee", () => {
+  assert.equal(splitPrice(2400, 4), 600);
+  assert.equal(splitPrice(3600, 10), 360);
+  assert.equal(splitPrice(3600, 7), 515, "514.28 rounds up");
+  assert.equal(splitPrice(2300, 10), 230);
+  // everyone together always covers the venue price
+  for (const total of [1400, 1600, 2300, 2400, 2600, 2700, 3000, 3600]) for (let n = 2; n <= 20; n++) assert.ok(splitPrice(total, n) * n >= total);
 });
 
-test("several back-to-back slots become one game: first start, total length, summed price per person", () => {
-  const r = buildBlock([slot(3, "20:00", 60, 350), slot(1, "18:00", 60, 300), slot(2, "19:00", 60, 300)]);
-  assert.deepEqual(r.block, { ids: [1, 2, 3], start: "18:00", end: "21:00", durationMinutes: 180, pricePerPerson: 950 }, "order of selection does not matter");
-  const mixed = buildBlock([slot(1, "18:00", 90, 449.99), slot(2, "19:30", 30, 150.01)]);
-  assert.equal(mixed.block!.durationMinutes, 120);
-  assert.equal(mixed.block!.pricePerPerson, 600, "summed exactly, no floating point drift");
-  assert.equal(mixed.block!.end, "20:00");
+test("a longer game costs the one-hour price x hours, exact to the paise", () => {
+  assert.equal(gamePricePerPerson(360, 1), 360);
+  assert.equal(gamePricePerPerson(360, 3), 1080);
+  assert.equal(gamePricePerPerson(149.99, 3), 449.97);
 });
 
-test("slots with a gap, duplicates, nothing, or more than 6 hours are rejected", () => {
-  assert.match(buildBlock([slot(1, "18:00"), slot(2, "20:00")]).error!, /back-to-back/, "a gap is not allowed");
-  assert.match(buildBlock([slot(1, "18:00", 60), slot(2, "18:30", 60)]).error!, /back-to-back/, "overlapping is not allowed");
-  assert.match(buildBlock([slot(1, "18:00"), slot(1, "18:00")]).error!, /twice/);
-  assert.match(buildBlock([]).error!, /at least one/);
-  const seven = Array.from({ length: 7 }, (_, i) => slot(i + 1, `${String(8 + i).padStart(2, "0")}:00`));
-  assert.match(buildBlock(seven).error!, /at most 6 hours/);
-  assert.ok(buildBlock(seven.slice(0, 6)).block, "exactly 6 hours is allowed");
+test("start times stay inside the venue's opening hours", () => {
+  assert.deepEqual(startTimes("18:00", "22:00", 2), ["18:00", "18:30", "19:00", "19:30", "20:00"]);
+  assert.deepEqual(startTimes("18:00", "22:00", 5), [], "longer than the opening window");
+  assert.equal(startTimes("00:00", "23:59", 1).at(-1), "23:00", "a 24/7 venue can run until midnight");
+  assert.ok(fitsOpeningHours("06:00", "23:00", "22:00", 1));
+  assert.ok(!fitsOpeningHours("06:00", "23:00", "22:30", 1));
+  assert.ok(!fitsOpeningHours("18:00", "22:00", "17:30", 1));
+  assert.ok(fitsOpeningHours("00:00", "23:59", "23:00", 1));
 });
 
-test("the server accepts several slots and still ignores any time, length or price from the browser", () => {
-  const server = readFileSync(new URL("../src/server/hosting.ts", import.meta.url), "utf8");
-  assert.match(server, /slotIds: z\.array/);
-  assert.match(server, /buildBlock\(/, "the server builds the block itself");
+test("the server takes time and hours from the host but price and opening hours only from the database", () => {
+  const server = read("src/server/hosting.ts");
   const create = server.slice(server.indexOf("export const createHostedSchema"), server.indexOf("const REF_ALPHABET"));
-  assert.doesNotMatch(create, /startTime|durationMinutes|pricePerPerson|amount/, "the request cannot carry time, length or price");
+  assert.match(create, /startTime: z\.string/);
+  assert.match(create, /hours: z\.number/);
+  assert.doesNotMatch(create, /pricePerPerson|amount|durationMinutes/, "the request cannot carry a price");
+  assert.match(server, /hosting_player_prices pp where/, "the price is looked up from the admin's table");
 });
 
-test("the 4-hour rule is applied to the FIRST slot of the block (where the game starts)", () => {
-  // now = 10:00 IST. A block 13:00-15:00 starts 3h ahead -> rejected; 14:00-16:00 starts 4h ahead -> allowed.
-  assert.equal(checkHostWindow({ date: "2026-12-10", startTime: buildBlock([slot(1, "13:00"), slot(2, "14:00")]).block!.start }, limits, now)?.field, "slotIds");
-  assert.equal(checkHostWindow({ date: "2026-12-10", startTime: buildBlock([slot(2, "14:00"), slot(3, "15:00")]).block!.start }, limits, now), null);
+test("migration 012 replaces slots with a players -> price table and seeds every venue", () => {
+  const sql = read("db/migrations/012_hosting_player_prices.sql");
+  assert.match(sql, /DROP TABLE IF EXISTS hosting_slots/);
+  assert.match(sql, /CREATE TABLE hosting_player_prices/);
+  for (const [venue, sport, total] of [["Dace Athletic Club | RK Puram", "Football", 3600], ["Dace Athletic Club | RK Puram", "Box Cricket", 3600], ["Dace Athletic Club | RK Puram", "Pickleball", 2400], ["Dace Athletic Club | RK Puram", "Padel", 3000],
+    ["REPPP | Vasant Kunj", "Pickleball", 1600], ["REPPP | Vasant Kunj", "Padel", 2600], ["REPPP | Vasant Kunj", "Box Cricket", 3600],
+    ["REPPP | Mehrauli", "Pickleball", 1400], ["REPPP | Mehrauli", "Padel", 2700], ["REPPP | Mehrauli", "Box Cricket", 2300], ["REPPP | Mehrauli", "Football", 2300]] as const) {
+    assert.ok(sql.includes(`('${venue}'`) && new RegExp(`'${venue.replace(/[|]/g, "\\|")}',\\s+'${sport}',\\s+${total},`).test(sql), `${venue} ${sport} ${total}`);
+  }
 });

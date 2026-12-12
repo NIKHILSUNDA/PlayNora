@@ -1,10 +1,10 @@
 import { apiRequest } from "@/services/api";
-import type { CreateHostedInput, HostedGame, HostedPaymentOrder, HostingOptions, JoinHostedInput, MyHosting } from "@/types/hosting";
+import type { CreateHostedInput, HostingBusyWindow, HostedGame, HostedPaymentOrder, HostingOptions, JoinHostedInput, MyHosting } from "@/types/hosting";
 
 /** Hosting API calls. Every call goes through the shared client (session refresh, JSON envelope). */
 export const hostingService = {
   options: () => apiRequest<HostingOptions>("/hosting/options", { auth: false }),
-  availability: (venueId: number, sportId: number, date: string) => apiRequest<{ fullSlotIds: number[] }>("/hosting/availability", { auth: false, query: { venueId, sportId, date } }),
+  availability: (venueId: number, sportId: number, date: string) => apiRequest<{ busy: HostingBusyWindow[] }>("/hosting/availability", { auth: false, query: { venueId, sportId, date } }),
   live: () => apiRequest<HostedGame[]>("/hosting/games"),
   mine: () => apiRequest<MyHosting>("/hosting/mine"),
   create: (b: CreateHostedInput) => apiRequest<HostedGame>("/hosting/games", { method: "POST", body: b }),

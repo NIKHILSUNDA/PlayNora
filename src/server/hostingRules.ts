@@ -12,13 +12,13 @@ export const gameEnd = (date: string, start: string, minutes: number): Date => n
 export const hostingAmount = (pricePerPerson: number, people: number): number => (toPaise(pricePerPerson) * people) / 100;
 
 /**
- * Whether a game may be requested for the chosen slot start: a valid date, at least `minAdvanceHours` from `now`
- * (the "4 hours before" rule) and not further than `maxAdvanceDays` ahead. The time itself comes from an admin slot.
+ * Whether a game may be requested for the chosen start time: a valid date, at least `minAdvanceHours` from `now`
+ * (the "4 hours before" rule) and not further than `maxAdvanceDays` ahead. The start time is chosen by the host inside the venue's opening hours.
  */
 export function checkHostWindow(r: { date: string; startTime: string }, limits: HostingLimits, now: Date = new Date()): RuleError | null {
   if (!isValidDate(r.date)) return { field: "date", message: "Choose a valid date" };
   if (gameStart(r.date, r.startTime).getTime() < now.getTime() + limits.minAdvanceHours * 3_600_000) {
-    return { field: "slotIds", message: `A game must be created at least ${limits.minAdvanceHours} hours before it starts` };
+    return { field: "startTime", message: `A game must be created at least ${limits.minAdvanceHours} hours before it starts` };
   }
   if (r.date > addDays(todayIST(now), limits.maxAdvanceDays)) return { field: "date", message: `You can host up to ${limits.maxAdvanceDays} days ahead` };
   return null;
