@@ -12,7 +12,7 @@ import { platform } from "./settings";
 import { hm, label, plusMinutes, toPaise } from "./time";
 import { PHONE_RULE } from "./validate";
 import { venueName } from "../lib/venueName";
-import { fitsOpeningHours, gamePricePerPerson, HOSTING_LEVELS, MAX_GAME_HOURS, MAX_SEATS_PER_JOIN, splitPrice, START_STEP_MINUTES, TIME_RE, toMinutes } from "../lib/hosting";
+import { closeMinutes, fitsOpeningHours, gameMinutes, gamePricePerPerson, HOSTING_LEVELS, MAX_GAME_MINUTES, MAX_SEATS_PER_JOIN, MIN_GAME_MINUTES, splitPrice, START_STEP_MINUTES, TIME_RE, toMinutes } from "../lib/hosting";
 import type {
   AdminHostedGame, AdminHostedPage, CreateHostedInput, HostedGame, HostedPaymentOrder, HostedStatus, HostingBusyWindow, HostingConfigRow, HostingOptions,
   HostingSettings, MyHosting,
@@ -136,7 +136,7 @@ export async function hostingOptions(): Promise<HostingOptions> {
   if (!s.enabled) return { ...base, venues: [] };
   // One row per player count the admin priced (inside the sport's min..max and switched on).
   const list = await rows<{ venue_id: number; name: string; location: string; image: string; open_time: string; close_time: string; sport_id: number; sport: string; min_players: number; max_players: number; players: number; price_per_person: number }>(
-    `select v.id as venue_id, v.name, v.location, v.image, v.open_time, v.close_time, s.id as sport_id, s.name as sport, hs.min_players, hs.max_players,
+    `select v.id as venue_id, v.name, v.location, v.image, coalesce(hs.start_time, v.open_time) as open_time, coalesce(hs.end_time, v.close_time) as close_time, s.id as sport_id, s.name as sport, hs.min_players, hs.max_players,
             pp.players, pp.price_per_person
        from hosting_sports hs
        join venues v on v.id = hs.venue_id and v.status = 'ACTIVE'
@@ -147,9 +147,9 @@ export async function hostingOptions(): Promise<HostingOptions> {
       where hs.active order by v.name, s.id, pp.players`);
   const venues = new Map<number, HostingOptions["venues"][number]>();
   for (const r of list) {
-    const v = venues.get(r.venue_id) ?? { id: r.venue_id, name: r.name, location: r.location, image: r.image, openTime: hm(r.open_time), closeTime: hm(r.close_time), sports: [] };
+    const v = venues.get(r.venue_id) ?? { id: r.venue_id, name: r.name, location: r.location, image: r.image, sports: [] };
     let sp = v.sports.find((x) => x.id === r.sport_id);
-    if (!sp) { sp = { id: r.sport_id, name: r.sport, minPlayers: r.min_players, maxPlayers: r.max_players, tiers: [] }; v.sports.push(sp); }
+    if (!sp) { sp = { id: r.sport_id, name: r.sport, minPlayers: r.min_players, maxPlayers: r.max_players, openTime: hm(r.open_time), closeTime: hm(r.close_time), tiers: [] }; v.sports.push(sp); }
     sp.tiers.push({ players: r.players, pricePerPerson: r.price_per_person });
     venues.set(r.venue_id, v);
   }
@@ -187,7 +187,7 @@ export const createHostedSchema = z.object({
   sportId: z.number({ required_error: "Choose a sport" }).int().positive(),
   date: z.string({ required_error: "Choose a date" }).regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a valid date"),
   startTime: z.string({ required_error: "Choose a start time" }).regex(TIME_RE, "Choose a valid start time"),
-  hours: z.number({ required_error: "Choose how many hours" }).int().min(1, "At least 1 hour").max(MAX_GAME_HOURS, `At most ${MAX_GAME_HOURS} hours`),
+  endTime: z.string({ required_error: "Choose an end time" }).regex(TIME_RE, "Choose a valid end time"),
   totalSpots: z.number({ required_error: "Choose the number of players" }).int().min(2).max(100),
   players: z.array(personName, { required_error: "Enter the players you are bringing" }).min(1, "At least one player (you)").max(100),
   title: z.string({ required_error: "Give your game a name" }).trim().min(3, "Give your game a name (3+ characters)").max(80),
@@ -216,7 +216,7 @@ export async function createHostedGame(userId: string, input: CreateHostedInput)
 
   // The price comes from the admin's player-count table, the opening hours from the venue: never from the client.
   const cfg = await one<{ min_players: number; max_players: number; courts: number; open_time: string; close_time: string; hour_price: number | null }>(
-    `select hs.min_players, hs.max_players, hs.courts, v.open_time, v.close_time,
+    `select hs.min_players, hs.max_players, hs.courts, coalesce(hs.start_time, v.open_time) as open_time, coalesce(hs.end_time, v.close_time) as close_time,
             (select pp.price_per_person from hosting_player_prices pp where pp.venue_id = hs.venue_id and pp.sport_id = hs.sport_id and pp.players = $3 and pp.active) as hour_price
        from hosting_sports hs
        join venues v on v.id = hs.venue_id and v.status = 'ACTIVE'
@@ -228,12 +228,15 @@ export async function createHostedGame(userId: string, input: CreateHostedInput)
   if (cap) throw fail(cap.field, cap.message);
   if (cfg.hour_price === null) throw fail("totalSpots", `A game of ${input.totalSpots} players is not available here. Choose another number of players.`);
   const startTime = input.startTime;
-  if (!fitsOpeningHours(hm(cfg.open_time), hm(cfg.close_time), startTime, input.hours)) {
-    throw fail("startTime", `The game must start and end between ${label(cfg.open_time)} and ${label(cfg.close_time)}, when the venue is open`);
-  }
+  const durationMinutes = gameMinutes(startTime, input.endTime);
   if (toMinutes(startTime) % START_STEP_MINUTES !== 0) throw fail("startTime", "Choose a start time on the hour or half hour");
-  const durationMinutes = input.hours * 60;
-  const pricePerPerson = gamePricePerPerson(cfg.hour_price, input.hours);
+  if (closeMinutes(input.endTime) % START_STEP_MINUTES !== 0) throw fail("endTime", "Choose an end time on the hour or half hour");
+  if (durationMinutes < MIN_GAME_MINUTES) throw fail("endTime", "The game must be at least 1 hour long. Choose a later end time.");
+  if (durationMinutes > MAX_GAME_MINUTES) throw fail("endTime", "A game can be at most 6 hours long");
+  if (!fitsOpeningHours(hm(cfg.open_time), hm(cfg.close_time), startTime, durationMinutes)) {
+    throw fail("startTime", `Games here run between ${label(cfg.open_time)} and ${label(cfg.close_time)}. Choose a start and end time inside that window.`);
+  }
+  const pricePerPerson = gamePricePerPerson(cfg.hour_price, durationMinutes);
   const slot = { courts: cfg.courts, duration_minutes: durationMinutes, price_per_person: pricePerPerson };
 
   const bad = checkHostWindow({ date: input.date, startTime }, s);
@@ -706,8 +709,9 @@ export async function cancelJoinByAdmin(joinId: number, reason: string): Promise
 // Admin: what users may host (players, courts, slots and per-person prices)
 // ---------------------------------------------------------------------------------------------------------------------
 export async function adminHostingConfig(): Promise<HostingConfigRow[]> {
-  const list = await rows<{ venue_id: number; venue_name: string; sport_id: number; sport_name: string; configured: boolean; active: boolean; min_players: number; max_players: number; courts: number }>(
+  const list = await rows<{ venue_id: number; venue_name: string; sport_id: number; sport_name: string; configured: boolean; active: boolean; min_players: number; max_players: number; courts: number; start_time: string; end_time: string; venue_open: string; venue_close: string }>(
     `select v.id as venue_id, v.name as venue_name, s.id as sport_id, s.name as sport_name, hs.venue_id is not null as configured,
+            coalesce(hs.start_time, v.open_time) as start_time, coalesce(hs.end_time, v.close_time) as end_time, v.open_time as venue_open, v.close_time as venue_close,
             coalesce(hs.active, false) as active, coalesce(hs.min_players, 2) as min_players, coalesce(hs.max_players, 10) as max_players, coalesce(hs.courts, 1) as courts
        from venue_sports vs join venues v on v.id = vs.venue_id join sports s on s.id = vs.sport_id
        left join hosting_sports hs on hs.venue_id = vs.venue_id and hs.sport_id = vs.sport_id
@@ -717,6 +721,7 @@ export async function adminHostingConfig(): Promise<HostingConfigRow[]> {
   return list.map((r) => ({
     venueId: r.venue_id, venueName: r.venue_name, sportId: r.sport_id, sportName: r.sport_name, configured: r.configured, enabled: r.active,
     minPlayers: r.min_players, maxPlayers: r.max_players, courts: r.courts,
+    startTime: hm(r.start_time), endTime: hm(r.end_time), venueOpen: hm(r.venue_open), venueClose: hm(r.venue_close),
     prices: prices.filter((x) => x.venue_id === r.venue_id && x.sport_id === r.sport_id).map((x) => ({ players: x.players, pricePerPerson: x.price_per_person, active: x.active })),
   }));
 }
@@ -726,15 +731,26 @@ export const sportConfigSchema = z.object({
   minPlayers: z.number({ required_error: "Enter the minimum players" }).int().min(2, "At least 2 players"),
   maxPlayers: z.number({ required_error: "Enter the maximum players" }).int().max(100, "At most 100 players"),
   courts: z.number().int().min(1, "At least 1 court").max(20, "At most 20 courts").default(1),
+  /** The window users can pick start and end times in (HH:MM). End 00:00 = midnight. */
+  startTime: z.string({ required_error: "Choose the first start time" }).regex(TIME_RE, "Choose a valid start time"),
+  endTime: z.string({ required_error: "Choose the last end time" }).regex(TIME_RE, "Choose a valid end time"),
 }).refine((v) => v.maxPlayers >= v.minPlayers, { message: "Maximum must be at least the minimum", path: ["maxPlayers"] });
 
 export async function saveSportConfig(p: z.infer<typeof sportConfigSchema>): Promise<void> {
-  const ok = await one("select 1 as ok from venue_sports where venue_id = $1 and sport_id = $2", [p.venueId, p.sportId]);
-  if (!ok) throw new ApiError("NOT_FOUND", "This venue does not offer that sport");
+  const v = await one<{ open_time: string; close_time: string }>(
+    "select v.open_time, v.close_time from venue_sports vs join venues v on v.id = vs.venue_id where vs.venue_id = $1 and vs.sport_id = $2", [p.venueId, p.sportId]);
+  if (!v) throw new ApiError("NOT_FOUND", "This venue does not offer that sport");
+  if (toMinutes(p.startTime) % START_STEP_MINUTES !== 0) throw fail("startTime", "Choose a time on the hour or half hour");
+  if (closeMinutes(p.endTime) % START_STEP_MINUTES !== 0) throw fail("endTime", "Choose a time on the hour or half hour");
+  if (gameMinutes(p.startTime, p.endTime) < MIN_GAME_MINUTES) throw fail("endTime", "The end time must be at least 1 hour after the start time");
+  if (!fitsOpeningHours(hm(v.open_time), hm(v.close_time), p.startTime, gameMinutes(p.startTime, p.endTime))) {
+    throw fail("startTime", `Times must stay inside the venue's opening hours (${label(v.open_time)} – ${label(v.close_time)})`);
+  }
   await exec(
-    `insert into hosting_sports (venue_id, sport_id, min_players, max_players, courts, active) values ($1, $2, $3, $4, $5, $6)
-     on conflict (venue_id, sport_id) do update set min_players = excluded.min_players, max_players = excluded.max_players, courts = excluded.courts, active = excluded.active, updated_at = now()`,
-    [p.venueId, p.sportId, p.minPlayers, p.maxPlayers, p.courts, p.enabled]);
+    `insert into hosting_sports (venue_id, sport_id, min_players, max_players, courts, active, start_time, end_time) values ($1, $2, $3, $4, $5, $6, $7, $8)
+     on conflict (venue_id, sport_id) do update set min_players = excluded.min_players, max_players = excluded.max_players, courts = excluded.courts, active = excluded.active,
+       start_time = excluded.start_time, end_time = excluded.end_time, updated_at = now()`,
+    [p.venueId, p.sportId, p.minPlayers, p.maxPlayers, p.courts, p.enabled, p.startTime, p.endTime]);
 }
 
 /** One row of "players -> price per person (for one hour)". `previousPlayers` moves an existing row to a new player count. */

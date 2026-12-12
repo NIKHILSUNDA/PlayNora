@@ -8,6 +8,7 @@ import { useToast } from "@/components/admin/ui/Toast";
 import { useAsync } from "@/hooks/useAdminData";
 import { hostingAdminApi } from "@/services/admin/hosting";
 import type { HostingConfigPrice, HostingConfigRow } from "@/types/hosting";
+import { endTimes, label12, startTimes } from "@/lib/hosting";
 import { venueName } from "@/lib/venueName";
 
 const key = (r: { venueId: number; sportId: number }) => `${r.venueId}:${r.sportId}`;
@@ -101,16 +102,22 @@ function AddPrice({ row, onChanged }: { row: HostingConfigRow; onChanged: () => 
 
 function SportCard({ row, onChanged }: { row: HostingConfigRow; onChanged: () => void }) {
   const toast = useToast();
-  const [d, setD] = useState({ min: String(row.minPlayers), max: String(row.maxPlayers), courts: String(row.courts), enabled: row.configured ? row.enabled : true });
+  const [d, setD] = useState({ min: String(row.minPlayers), max: String(row.maxPlayers), courts: String(row.courts), startTime: row.startTime, endTime: row.endTime, enabled: row.configured ? row.enabled : true });
   const [busy, setBusy] = useState(false);
-  const dirty = !row.configured || Number(d.min) !== row.minPlayers || Number(d.max) !== row.maxPlayers || Number(d.courts) !== row.courts || d.enabled !== row.enabled;
+  const starts = startTimes(row.venueOpen, row.venueClose);
+  const ends = endTimes(row.venueClose, d.startTime, Infinity);
+  if (!starts.includes(d.startTime)) starts.push(d.startTime);
+  if (!ends.includes(d.endTime)) ends.push(d.endTime);
+  // Moving the start time keeps the end time if it is still at least an hour later, otherwise it moves to the first valid end.
+  const setStart = (t: string) => { const e = endTimes(row.venueClose, t, Infinity); setD((x) => ({ ...x, startTime: t, endTime: e.includes(x.endTime) ? x.endTime : (e[e.length - 1] ?? x.endTime) })); };
+  const dirty = !row.configured || Number(d.min) !== row.minPlayers || Number(d.max) !== row.maxPlayers || Number(d.courts) !== row.courts || d.startTime !== row.startTime || d.endTime !== row.endTime || d.enabled !== row.enabled;
   const save = async () => {
     const min = Number(d.min), max = Number(d.max), courts = Number(d.courts);
     if (!Number.isInteger(min) || min < 2) return toast.error("Minimum players must be at least 2");
     if (!Number.isInteger(max) || max < min) return toast.error("Maximum players must be at least the minimum");
     if (!Number.isInteger(courts) || courts < 1 || courts > 20) return toast.error("Courts must be between 1 and 20");
     setBusy(true);
-    const r = await hostingAdminApi.saveSport({ venueId: row.venueId, sportId: row.sportId, enabled: d.enabled, minPlayers: min, maxPlayers: max, courts });
+    const r = await hostingAdminApi.saveSport({ venueId: row.venueId, sportId: row.sportId, enabled: d.enabled, minPlayers: min, maxPlayers: max, courts, startTime: d.startTime, endTime: d.endTime });
     setBusy(false);
     if (r.error) return toast.error(errText(r));
     toast.success(`${short(row.venueName)} · ${row.sportName} saved`); onChanged();
@@ -129,6 +136,13 @@ function SportCard({ row, onChanged }: { row: HostingConfigRow; onChanged: () =>
         <label className="text-xs font-semibold text-white/70">Courts<input type="number" min={1} max={20} value={d.courts} onChange={(e) => setD({ ...d, courts: e.target.value })} className="adm-input mt-1 w-28" /></label>
         <Toggle checked={d.enabled} onChange={(v) => setD({ ...d, enabled: v })} label="Hosting on" />
         <button className="adm-btn-primary" disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : row.configured ? "Save" : "Set up"}</button>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="text-xs font-semibold text-white/70">Start time
+          <select value={d.startTime} onChange={(e) => setStart(e.target.value)} className="adm-input mt-1 w-40">{starts.map((t) => <option key={t} value={t}>{label12(t)}</option>)}</select></label>
+        <label className="text-xs font-semibold text-white/70">End time
+          <select value={d.endTime} onChange={(e) => setD({ ...d, endTime: e.target.value })} className="adm-input mt-1 w-40">{ends.map((t) => <option key={t} value={t}>{label12(t)}</option>)}</select></label>
+        <p className="max-w-sm text-xs text-white/50">Users can only pick start and end times inside this window. The venue is open {label12(row.venueOpen)} – {label12(row.venueClose)}.</p>
       </div>
       {row.configured ? (
         <div className="space-y-2">

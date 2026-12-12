@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ChevronDown, Info } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { durationLabel, endTime, gamePricePerPerson, HOSTING_LEVELS, label12, MAX_GAME_HOURS, startTimes, toMinutes } from "@/lib/hosting";
+import { closeMinutes, endTimes, gameMinutes, gamePricePerPerson, HOSTING_LEVELS, label12, startTimes, toMinutes } from "@/lib/hosting";
 import { hostingService } from "@/services/hosting";
 import type { HostedGame, HostingBusyWindow, HostingOptions } from "@/types/hosting";
 import { Err, field, option, PHONE_RE, PhoneInput, PlayerNames, resize, ring, rupees, Sheet, shortVenue, tenDigits } from "./ui";
@@ -25,7 +25,7 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   const [sportId, setSportId] = useState(0);
   const [date, setDate] = useState("");
   const [startTime, setStartTime] = useState("");
-  const [hours, setHours] = useState(1);
+  const [endTime, setEndTime] = useState("");
   const [busy_, setBusyWindows] = useState<HostingBusyWindow[]>([]);
   const [capacity, setCapacity] = useState(0);
   const [players, setPlayers] = useState<string[]>([user?.fullName ?? ""]);
@@ -51,10 +51,12 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   const today = istToday();
   const seats = players.length;
   // Price per person = the admin's one-hour price for this number of players x hours.
-  const perPerson = tier ? gamePricePerPerson(tier.pricePerPerson, hours) : 0;
-  const total = tier ? Math.round(perPerson * 100 * seats) / 100 : 0;
-  const times = useMemo(() => (venue ? startTimes(venue.openTime, venue.closeTime, hours) : []), [venue, hours]);
-  const endLabel = startTime ? label12(endTime(startTime, hours * 60)) : "";
+  const minutes = startTime && endTime ? gameMinutes(startTime, endTime) : 0;
+  const perPerson = tier && minutes > 0 ? gamePricePerPerson(tier.pricePerPerson, minutes) : 0;
+  const total = tier && minutes > 0 ? Math.round(perPerson * 100 * seats) / 100 : 0;
+  // Only times inside the window the admin set for this sport; end times start after the chosen start time.
+  const times = useMemo(() => (sport ? startTimes(sport.openTime, sport.closeTime) : []), [sport]);
+  const ends = useMemo(() => (sport && startTime ? endTimes(sport.closeTime, startTime) : []), [sport, startTime]);
 
   // Times when every court is already taken on the chosen date (the server re-checks on submit).
   useEffect(() => {
@@ -69,18 +71,24 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   const timeState = (t: string): "ok" | "soon" | "full" => {
     if (!date || !opts) return "ok";
     if (new Date(`${date}T${t}:00+05:30`).getTime() < Date.now() + opts.minAdvanceHours * 3_600_000) return "soon";
-    const s0 = toMinutes(t), e0 = s0 + hours * 60;
-    return busy_.some((w) => s0 < (toMinutes(w.end) === 0 ? 1440 : toMinutes(w.end)) && e0 > toMinutes(w.start)) ? "full" : "ok";
+    const m = toMinutes(t);
+    return busy_.some((w) => m >= toMinutes(w.start) && m < closeMinutes(w.end)) ? "full" : "ok";
+  };
+  // An end time is blocked when the game from the chosen start to it would overlap a fully booked window.
+  const endState = (t: string): "ok" | "full" => {
+    const s0 = toMinutes(startTime), e0 = closeMinutes(t);
+    return busy_.some((w) => s0 < closeMinutes(w.end) && e0 > toMinutes(w.start)) ? "full" : "ok";
   };
   const timeOk = !!startTime && times.includes(startTime) && timeState(startTime) === "ok";
+  const endOk = !!endTime && ends.includes(endTime) && endState(endTime) === "ok";
 
   const pickVenue = (id: number) => {
-    setVenueId(id); setStartTime("");
+    setVenueId(id); setStartTime(""); setEndTime("");
     const v = opts?.venues.find((x) => x.id === id);
     pickSport(v && v.sports.length === 1 ? v.sports[0].id : 0, v);
   };
   const pickSport = (id: number, v = venue) => {
-    setSportId(id); setStartTime("");
+    setSportId(id); setStartTime(""); setEndTime("");
     const s = v?.sports.find((x) => x.id === id);
     // Start on the tier closest to 10 players (or the first one).
     let best = 0;
@@ -94,6 +102,7 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
   if (!sportId) errs.sportId = "Choose a sport";
   if (!date) errs.date = "Choose a date";
   if (!timeOk) errs.startTime = !date ? "Pick a date first" : startTime ? "Choose a start time that is free and far enough ahead" : "Choose a start time";
+  if (!endOk) errs.endTime = !startTime ? "Choose a start time first" : endTime ? "Choose an end time that is free" : "Choose an end time";
   if (sport && !tier) errs.totalSpots = "Choose the number of players";
   if (players.some((p) => p.trim().length < 2)) errs.players = seats === 1 ? "Enter your name" : "Enter a name for every player";
   if (seats > capacity && capacity > 0) errs.players = "Your group can’t be bigger than the game";
@@ -107,11 +116,11 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
     if (Object.keys(errs).length) return;
     if (opts && new Date(`${date}T${startTime}:00+05:30`).getTime() < Date.now() + opts.minAdvanceHours * 3_600_000) {
       setServerErrs({ startTime: `A game must be created at least ${opts.minAdvanceHours} hours before it starts. Please pick a later time.` });
-      setStartTime("");
+      setStartTime(""); setEndTime("");
       return;
     }
     setBusy(true);
-    const r = await hostingService.create({ venueId, sportId, date, startTime, hours, totalSpots: capacity, players: players.map((p) => p.trim()), title: title.trim(), level, description: about.trim(), hostPhone: `+91${phone}` });
+    const r = await hostingService.create({ venueId, sportId, date, startTime, endTime, totalSpots: capacity, players: players.map((p) => p.trim()), title: title.trim(), level, description: about.trim(), hostPhone: `+91${phone}` });
     setBusy(false);
     if (r.data) { setDone(r.data); onCreated(); return; }
     if (r.fieldErrors) setServerErrs(r.fieldErrors);
@@ -163,34 +172,35 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
           </label>
 
           <label className="block text-sm font-bold">Date
-            <input type="date" value={date} min={today} max={addDays(today, opts.maxAdvanceDays)} onChange={(ev) => { setDate(ev.target.value); setStartTime(""); }} aria-invalid={!!e("date")} className={`${field} ${ring(!!e("date"))} mt-1.5 font-normal`} />
+            <input type="date" value={date} min={today} max={addDays(today, opts.maxAdvanceDays)} onChange={(ev) => { setDate(ev.target.value); setStartTime(""); setEndTime(""); }} aria-invalid={!!e("date")} className={`${field} ${ring(!!e("date"))} mt-1.5 font-normal`} />
             <Err id="ch-d" msg={e("date")} />
           </label>
 
           <div>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-sm font-bold">Start time
-                <Select id="ch-start" value={startTime} onChange={(ev) => setStartTime(ev.target.value)} disabled={!sport || !date} bad={!!e("startTime")}>
+                <Select id="ch-start" value={startTime} onChange={(ev) => { const t = ev.target.value; setStartTime(t); if (!sport || !endTimes(sport.closeTime, t).includes(endTime)) setEndTime(""); }} disabled={!sport || !date} bad={!!e("startTime")}>
                   <option value="" className={option}>{!sport || !date ? "Pick sport & date" : "Select time"}</option>
                   {times.map((t) => { const st = timeState(t); return <option key={t} value={t} disabled={st !== "ok"} className={option}>{label12(t)}{st === "soon" ? " · too soon" : st === "full" ? " · booked" : ""}</option>; })}
                 </Select>
               </label>
-              <label className="block text-sm font-bold">Hours
-                <Select value={hours} onChange={(ev) => { setHours(Number(ev.target.value)); setStartTime(""); }}>
-                  {Array.from({ length: MAX_GAME_HOURS }, (_, i) => i + 1).map((h) => <option key={h} value={h} className={option}>{durationLabel(h * 60)}</option>)}
+              <label className="block text-sm font-bold">End time
+                <Select id="ch-end" value={endTime} onChange={(ev) => setEndTime(ev.target.value)} disabled={!startTime} bad={!!e("endTime")}>
+                  <option value="" className={option}>{startTime ? "Select time" : "Pick start first"}</option>
+                  {ends.map((t) => <option key={t} value={t} disabled={endState(t) !== "ok"} className={option}>{label12(t)}{endState(t) !== "ok" ? " · booked" : ""}</option>)}
                 </Select>
               </label>
             </div>
-            {venue && <span className="mt-1.5 block text-xs font-normal text-white/55">Venue open {label12(venue.openTime)} – {label12(venue.closeTime)}.{startTime ? ` Your game: ${label12(startTime)} – ${endLabel}.` : ""}</span>}
+            {sport && <span className="mt-1.5 block text-xs font-normal text-white/55">Games for {sport.name} here run {label12(sport.openTime)} – {label12(sport.closeTime)}.{startTime && endTime ? ` Your game: ${label12(startTime)} – ${label12(endTime)}.` : ""}</span>}
             <span className="mt-1.5 flex items-start gap-1.5 text-xs font-normal text-white/55"><Info size={13} className="mt-0.5 shrink-0" aria-hidden="true" />Games must be created at least {opts.minAdvanceHours} hours before they start, so earlier times can’t be chosen.</span>
-            <Err id="ch-t" msg={e("startTime")} />
+            <Err id="ch-t" msg={e("startTime") ?? e("endTime")} />
           </div>
 
           {sport && (
             <>
               <div className="text-sm font-bold">Players in the game
                 <Select aria-label="Players in the game" value={capacity} onChange={(ev) => { const n = Number(ev.target.value); setCapacity(n); setPlayers((p) => (p.length > n ? resize(p, n) : p)); }}>
-                  {sport.tiers.map((t) => <option key={t.players} value={t.players} className={option}>{t.players} players · {rupees(t.pricePerPerson)}/person/hour</option>)}
+                  {sport.tiers.map((t) => <option key={t.players} value={t.players} className={option}>{t.players} players · {rupees(t.pricePerPerson)}/hour</option>)}
                 </Select>
                 <span className="block text-xs font-normal text-white/55">The more players, the cheaper it is per person. Others can join the remaining spots.</span>
                 <Err id="ch-n" msg={e("totalSpots")} />
@@ -225,8 +235,8 @@ export default function CreateGameModal({ onClose, onCreated }: { onClose: () =>
           </label>
 
           <div className="rounded-xl bg-white/[.05] p-3.5 text-sm">
-            <div className="flex justify-between"><span className="text-white/70">{tier ? `${rupees(perPerson)} × ${seats} ${seats === 1 ? "person" : "people"}${hours > 1 ? ` (${tier.pricePerPerson} × ${hours} hours)` : ""}` : "Price per person"}</span><span>{tier ? rupees(total) : "—"}</span></div>
-            <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total to pay after approval</span><span>{tier ? rupees(total) : "—"}</span></div>
+            <div className="flex justify-between"><span className="text-white/70">{tier && minutes > 0 ? `${rupees(perPerson)} × ${seats} ${seats === 1 ? "person" : "people"}${minutes !== 60 ? ` (${rupees(tier.pricePerPerson)}/hour × ${minutes / 60} hours)` : ""}` : "Price per person"}</span><span>{tier && minutes > 0 ? rupees(total) : "—"}</span></div>
+            <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total to pay after approval</span><span>{tier && minutes > 0 ? rupees(total) : "—"}</span></div>
             <p className="mt-2 text-xs text-white/55">Price per person depends on the number of players in the game. Nothing is charged now: we review your request first, then email you a payment link.</p>
           </div>
         </form>

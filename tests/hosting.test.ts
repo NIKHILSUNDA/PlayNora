@@ -1,9 +1,9 @@
-import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { checkCapacity, checkHostWindow, checkNames, gameEnd, gameStart, hostingAmount, isPayable, payDeadline, seatsLeft } from "../src/server/hostingRules";
-import { durationLabel, endTime, fitsOpeningHours, gamePricePerPerson, hostingStatusLabel, label12, MAX_SEATS_PER_JOIN, splitPrice, startTimes } from "../src/lib/hosting";
+import { durationLabel, endTime, endTimes, fitsOpeningHours, gameMinutes, gamePricePerPerson, hostingStatusLabel, label12, MAX_SEATS_PER_JOIN, splitPrice, startTimes } from "../src/lib/hosting";
 import { esc, mail } from "../src/server/hostingMail";
 
 const limits = { minAdvanceHours: 4, maxAdvanceDays: 30 };
@@ -137,27 +137,40 @@ test("price per person = venue price per hour / players, rounded UP to a whole r
   for (const total of [1400, 1600, 2300, 2400, 2600, 2700, 3000, 3600]) for (let n = 2; n <= 20; n++) assert.ok(splitPrice(total, n) * n >= total);
 });
 
-test("a longer game costs the one-hour price x hours, exact to the paise", () => {
-  assert.equal(gamePricePerPerson(360, 1), 360);
-  assert.equal(gamePricePerPerson(360, 3), 1080);
-  assert.equal(gamePricePerPerson(149.99, 3), 449.97);
+test("a longer game costs the one-hour price x minutes / 60, exact to the paise", () => {
+  assert.equal(gamePricePerPerson(360, 60), 360);
+  assert.equal(gamePricePerPerson(360, 180), 1080);
+  assert.equal(gamePricePerPerson(360, 90), 540, "1.5 hours");
+  assert.equal(gamePricePerPerson(149.99, 180), 449.97);
 });
 
-test("start times stay inside the venue's opening hours", () => {
-  assert.deepEqual(startTimes("18:00", "22:00", 2), ["18:00", "18:30", "19:00", "19:30", "20:00"]);
-  assert.deepEqual(startTimes("18:00", "22:00", 5), [], "longer than the opening window");
-  assert.equal(startTimes("00:00", "23:59", 1).at(-1), "23:00", "a 24/7 venue can run until midnight");
-  assert.ok(fitsOpeningHours("06:00", "23:00", "22:00", 1));
-  assert.ok(!fitsOpeningHours("06:00", "23:00", "22:30", 1));
-  assert.ok(!fitsOpeningHours("18:00", "22:00", "17:30", 1));
-  assert.ok(fitsOpeningHours("00:00", "23:59", "23:00", 1));
+test("start times leave room for at least one hour inside the window", () => {
+  assert.deepEqual(startTimes("18:00", "22:00"), ["18:00", "18:30", "19:00", "19:30", "20:00", "20:30", "21:00"]);
+  assert.deepEqual(startTimes("18:00", "18:30"), []);
+  assert.equal(startTimes("00:00", "23:59").at(-1), "23:00", "a 24/7 venue can run until midnight");
+});
+
+test("end times only start after the chosen start time, at least 1 hour later, never past closing or 6 hours", () => {
+  assert.deepEqual(endTimes("22:00", "18:00"), ["19:00", "19:30", "20:00", "20:30", "21:00", "21:30", "22:00"]);
+  assert.deepEqual(endTimes("23:00", "06:00"), ["07:00", "07:30", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00"], "capped at 6 hours");
+  assert.deepEqual(endTimes("23:00", "06:00", Infinity).at(-1), "23:00", "the admin can pick a window longer than 6 hours");
+  assert.equal(endTimes("23:59", "22:00").at(-1), "00:00", "midnight is the last end time of a 24/7 venue");
+  assert.ok(endTimes("22:00", "18:00").every((t) => t > "18:00"));
+  assert.equal(gameMinutes("22:00", "00:00"), 120, "an end of 00:00 is midnight");
+});
+
+test("opening window check uses the game's real length", () => {
+  assert.ok(fitsOpeningHours("06:00", "23:00", "22:00", 60));
+  assert.ok(!fitsOpeningHours("06:00", "23:00", "22:30", 60));
+  assert.ok(!fitsOpeningHours("18:00", "22:00", "17:30", 60));
+  assert.ok(fitsOpeningHours("00:00", "23:59", "23:00", 60));
 });
 
 test("the server takes time and hours from the host but price and opening hours only from the database", () => {
   const server = read("src/server/hosting.ts");
   const create = server.slice(server.indexOf("export const createHostedSchema"), server.indexOf("const REF_ALPHABET"));
   assert.match(create, /startTime: z\.string/);
-  assert.match(create, /hours: z\.number/);
+  assert.match(create, /endTime: z\.string/);
   assert.doesNotMatch(create, /pricePerPerson|amount|durationMinutes/, "the request cannot carry a price");
   assert.match(server, /hosting_player_prices pp where/, "the price is looked up from the admin's table");
 });
@@ -171,4 +184,9 @@ test("migration 012 replaces slots with a players -> price table and seeds every
     ["REPPP | Mehrauli", "Pickleball", 1400], ["REPPP | Mehrauli", "Padel", 2700], ["REPPP | Mehrauli", "Box Cricket", 2300], ["REPPP | Mehrauli", "Football", 2300]] as const) {
     assert.ok(sql.includes(`('${venue}'`) && new RegExp(`'${venue.replace(/[|]/g, "\\|")}',\\s+'${sport}',\\s+${total},`).test(sql), `${venue} ${sport} ${total}`);
   }
+});
+
+test("migration 013 adds a start / end window per hosting sport, and the options use it", () => {
+  assert.match(read("db/migrations/013_hosting_sport_hours.sql"), /ADD COLUMN start_time TIME/);
+  assert.match(read("src/server/hosting.ts"), /coalesce\(hs\.start_time, v\.open_time\)/);
 });

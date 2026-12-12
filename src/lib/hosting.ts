@@ -37,28 +37,40 @@ export const hostingStatusLabel: Record<string, string> = {
   EXPIRED: "Expired",
 };
 
-/** A game lasts 1..MAX_GAME_HOURS whole hours. */
-export const MAX_GAME_HOURS = 6;
-/** The host picks a start time on this grid (minutes). */
+/** A game lasts between 1 and 6 hours, in half-hour steps. */
+export const MIN_GAME_MINUTES = 60;
+export const MAX_GAME_MINUTES = 360;
+/** Start and end times are picked on this grid (minutes). */
 export const START_STEP_MINUTES = 30;
 
 /** Price per person for ONE hour when the venue charges `venueTotal` an hour and `players` share it (rounded UP to a whole rupee). */
 export const splitPrice = (venueTotal: number, players: number): number => Math.ceil(venueTotal / players);
 
-/** Per-person price for a whole game: the one-hour price x hours, exact to the paise. */
-export const gamePricePerPerson = (hourPrice: number, hours: number): number => Math.round(hourPrice * 100) * hours / 100;
+/** Per-person price for a whole game: the one-hour price x the minutes played / 60, exact to the paise. */
+export const gamePricePerPerson = (hourPrice: number, minutes: number): number => Math.round((Math.round(hourPrice * 100) * minutes) / 60) / 100;
 
-/** "HH:MM" or "HH:MM:SS" closing time -> minutes; 23:59 and 00:00 both mean the venue is open until midnight. */
+/** "HH:MM" or "HH:MM:SS" closing / end time -> minutes; 00:00 and 23:59 both mean midnight (the end of the day). */
 export const closeMinutes = (close: string): number => { const m = toMinutes(close); return m === 0 || m >= 23 * 60 + 59 ? 1440 : m; };
 
-/** Start times (HH:MM) a game of `hours` hours may begin at, inside the venue's opening hours. */
-export function startTimes(open: string, close: string, hours: number): string[] {
+/** Length in minutes of a game from `start` to `end` (an end of 00:00 is midnight). */
+export const gameMinutes = (start: string, end: string): number => closeMinutes(end) - toMinutes(start);
+
+/** Start times (HH:MM) a game may begin at: inside the opening window, with room for at least the shortest game. */
+export function startTimes(open: string, close: string): string[] {
   const out: string[] = [];
-  const last = closeMinutes(close) - hours * 60;
+  const last = closeMinutes(close) - MIN_GAME_MINUTES;
   for (let m = Math.ceil(toMinutes(open) / START_STEP_MINUTES) * START_STEP_MINUTES; m <= last; m += START_STEP_MINUTES) out.push(fromMinutes(m));
   return out;
 }
 
-/** Whether [start, start + hours) fits inside the opening hours. */
-export const fitsOpeningHours = (open: string, close: string, start: string, hours: number): boolean =>
-  toMinutes(start) >= toMinutes(open) && toMinutes(start) + hours * 60 <= closeMinutes(close);
+/** End times (HH:MM) offered after `start`: at least the shortest game later, at most the longest, never past closing. Midnight is "00:00". */
+export function endTimes(close: string, start: string, maxMinutes: number = MAX_GAME_MINUTES): string[] {
+  const out: string[] = [];
+  const s = toMinutes(start), last = Math.min(closeMinutes(close), s + maxMinutes);
+  for (let m = s + MIN_GAME_MINUTES; m <= last; m += START_STEP_MINUTES) out.push(fromMinutes(m));
+  return out;
+}
+
+/** Whether [start, start + minutes) fits inside the opening window. */
+export const fitsOpeningHours = (open: string, close: string, start: string, minutes: number): boolean =>
+  toMinutes(start) >= toMinutes(open) && toMinutes(start) + minutes <= closeMinutes(close);
