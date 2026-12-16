@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, Clock, MapPin, Plus, Users } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { useLive } from "@/hooks/useLive";
 import { hostingService } from "@/services/hosting";
 import type { HostedGame, MyHosting } from "@/types/hosting";
 import CreateGameModal from "./CreateGameModal";
@@ -116,6 +117,7 @@ export default function HostingExplorer({ initial }: { initial: HostedGame[] | n
   }, [user]);
   // Server-rendered games show instantly; once auth is known, reload so "You're hosting / Joined" flags and "Your hosted games" appear.
   useEffect(() => { if (ready) void refresh(); }, [ready, refresh]);
+  useLive(refresh);
 
   const create = () => { if (ready && !user) return router.push(`/login?next=${encodeURIComponent("/hosting")}`); setCreating(true); };
   const join = (g: HostedGame) => { if (ready && !user) return router.push(`/login?next=${encodeURIComponent("/hosting")}`); setJoining(g); };

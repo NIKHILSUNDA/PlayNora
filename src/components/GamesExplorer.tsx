@@ -4,6 +4,7 @@ import { Clock } from "lucide-react";
 import JoinGameModal from "@/components/JoinGameModal";
 import { SessionCard, dayLabel, range } from "@/components/VenueSessions";
 import type { GameWithVenue } from "@/data/sessions";
+import { useLive } from "@/hooks/useLive";
 import { sessionService } from "@/services/api";
 import { venueName } from "@/lib/venueName";
 
@@ -28,6 +29,7 @@ export default function GamesExplorer({ initial = null }: { initial?: GameWithVe
     sessionService.all().then((r) => { if (!alive) return; if (r.data) setAll(r.data); else setLoadErr(r.error ?? "Could not load games"); });
     return () => { alive = false; };
   }, []);
+  useLive(() => sessionService.all().then((r) => { if (r.data) setAll(r.data); }));
 
   const venues = useMemo(() => {
     const m = new Map<string, string>();

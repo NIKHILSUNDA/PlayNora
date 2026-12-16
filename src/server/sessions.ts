@@ -18,7 +18,7 @@ export interface SessionDto {
 }
 interface SessionRow {
   id: number; venue_id: number; sport_name: string; title: string; level: string; description: string; image: string; phase: Phase;
-  total_spots: number; entry_fee: number; prize: number; show_prize: boolean; session_date: string; start_time: string; end_time: string; status: string;
+  total_spots: number; offline_seats: number; entry_fee: number; prize: number; show_prize: boolean; session_date: string; start_time: string; end_time: string; status: string;
 }
 
 const toDto = (s: SessionRow, joined: number, dayOffset: number): SessionDto => ({
@@ -49,7 +49,7 @@ export async function sessionsForVenue(venueId: number): Promise<SessionDto[]> {
   const today = todayIST();
   const list = (await upcoming(venueId, today)).filter((s) => istInstant(s.session_date, s.end_time).getTime() > now);
   const taken = await takenBySession(list.map((s) => s.id));
-  return list.map((s) => toDto(s, Math.min(taken.get(s.id) ?? 0, s.total_spots), daysBetween(today, s.session_date)));
+  return list.map((s) => toDto(s, Math.min((taken.get(s.id) ?? 0) + s.offline_seats, s.total_spots), daysBetween(today, s.session_date)));
 }
 
 export interface GameWithVenueDto extends SessionDto { venue: { id: string; name: string; location: string } }
@@ -65,7 +65,7 @@ export async function sessionsAll(): Promise<GameWithVenueDto[]> {
       order by g.session_date, g.start_time, g.id`, [today])).filter((s) => istInstant(s.session_date, s.end_time).getTime() > now);
   const taken = await takenBySession(list.map((s) => s.id));
   return list.map((s) => ({
-    ...toDto(s, Math.min(taken.get(s.id) ?? 0, s.total_spots), daysBetween(today, s.session_date)),
+    ...toDto(s, Math.min((taken.get(s.id) ?? 0) + s.offline_seats, s.total_spots), daysBetween(today, s.session_date)),
     venue: { id: String(s.venue_id), name: s.venue_name, location: s.venue_location },
   }));
 }
@@ -106,7 +106,7 @@ async function doJoin(c: PoolClient, userId: string, sessionId: number, req: z.i
   if (istInstant(s.session_date, s.end_time).getTime() <= Date.now()) throw new ApiError("BAD_REQUEST", "This game has already ended");
   const players = req.players.map((p) => p.trim());
   const taken = (await one<{ n: number }>(`select ${SPOTS_TAKEN} as n from bookings where session_id = $1 and ${takenWhere}`, [s.id], c))!.n;
-  const left = s.total_spots - taken;
+  const left = s.total_spots - s.offline_seats - taken;
   if (players.length > left) {
     throw new ApiError("SLOT_UNAVAILABLE", left <= 0 ? "This game is full." : `Only ${left} ${left === 1 ? "spot is" : "spots are"} left in this game.`);
   }
@@ -186,13 +186,13 @@ export async function updateSession(id: number, input: GameInput): Promise<Admin
     if (cur.status !== "ACTIVE") throw new ApiError("CONFLICT", "A cancelled game cannot be edited");
     const sportName = await checkGame(cur.venue_id, input);
     const taken = (await one<{ n: number }>(`select ${SPOTS_TAKEN} as n from bookings where session_id = $1 and ${takenWhere}`, [id], c))!.n;
-    if (input.totalSpots < taken) throw new ApiError("VALIDATION_FAILED", `${taken} spots are already booked, so members cannot be fewer than ${taken}`);
+    if (input.totalSpots < taken + cur.offline_seats) throw new ApiError("VALIDATION_FAILED", `${taken + cur.offline_seats} spots are already booked, so members cannot be fewer than ${taken + cur.offline_seats}`);
     const row = await one<SessionRow>(
       `update game_sessions set sport_name=$2, title=$3, level=$4, description=$5, image=$6, phase=$7, total_spots=$8, entry_fee=$9, prize=$10,
               session_date=$11, start_time=$12, end_time=$13, show_prize=$14 where id=$1 returning *`,
       [id, sportName, input.title, input.level, (input.description ?? "").trim(), (input.image ?? "").trim(), input.phase, input.totalSpots,
         input.entryFee.toFixed(2), (input.prize ?? 0).toFixed(2), input.date, input.startTime, input.endTime, input.showPrize ?? cur.show_prize], c);
-    return toAdminDto(row!, taken);
+    return toAdminDto(row!, taken + row!.offline_seats);
   });
 }
 
@@ -242,5 +242,5 @@ export async function adminListSessions(venueId: number): Promise<AdminGameDto[]
   const list = await rows<SessionRow>(
     "select * from game_sessions where venue_id = $1 and status = 'ACTIVE' and session_date >= $2 order by session_date, start_time, id", [venueId, from]);
   const taken = await takenBySession(list.map((s) => s.id));
-  return list.map((s) => toAdminDto(s, taken.get(s.id) ?? 0));
+  return list.map((s) => toAdminDto(s, (taken.get(s.id) ?? 0) + s.offline_seats));
 }

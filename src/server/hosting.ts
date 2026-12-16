@@ -33,7 +33,7 @@ const SELECT = sel();
 interface Row {
   id: number; reference: string; host_user_id: string; venue_id: number; sport_id: number; title: string; description: string; level: string;
   game_date: string; start_time: string; duration_minutes: number; total_spots: number; host_name: string; host_phone: string;
-  host_seats: number; host_players: string[]; price_per_person: number; amount: number; status: HostedStatus; admin_note: string | null;
+  host_seats: number; offline_seats: number; host_players: string[]; price_per_person: number; amount: number; status: HostedStatus; admin_note: string | null;
   decided_at: Date | null; pay_by: Date | null; paid_at: Date | null; created_at: Date; venue_name: string; venue_location: string;
   venue_image: string; sport_name: string; start_at: Date; end_at: Date; confirmed_seats: number; held_seats: number;
 }
@@ -53,8 +53,8 @@ function toDto(r: Row, viewer: string | null, mySeats = 0, full = false): Hosted
     id: String(r.id), reference: r.reference, status: r.status, title: r.title, description: r.description, level: r.level, sport: r.sport_name,
     venue: { id: String(r.venue_id), name: r.venue_name, location: r.venue_location, image: r.venue_image },
     date: r.game_date, startTime: hm(r.start_time), start: label(r.start_time), end: endLabel(r), durationMinutes: r.duration_minutes,
-    pricePerPerson: r.price_per_person, totalSpots: r.total_spots, joined: r.host_seats + confirmed,
-    spotsLeft: seatsLeft(r.total_spots, r.host_seats, confirmed, Number(r.held_seats)),
+    pricePerPerson: r.price_per_person, totalSpots: r.total_spots, joined: r.host_seats + r.offline_seats + confirmed,
+    spotsLeft: seatsLeft(r.total_spots - r.offline_seats, r.host_seats, confirmed, Number(r.held_seats)),
     hostName: private_ ? r.host_name : firstName(r.host_name),
     phase: r.start_at.getTime() <= Date.now() ? "LIVE" : "UPCOMING", isHost, mySeats,
     ...(private_ ? {
@@ -387,7 +387,7 @@ export async function startJoin(userId: string, id: number, input: z.infer<typeo
 
   const hold = await tx(async (c) => {
     const g = await one<{ host_user_id: string; status: string; total_spots: number; host_seats: number; price_per_person: number; reference: string; title: string; start_at: Date }>(
-      `select g.host_user_id, g.status, g.total_spots, g.host_seats, g.price_per_person, g.reference, g.title, ${START} as start_at from hosted_games g where g.id = $1 for update`, [id], c);
+      `select g.host_user_id, g.status, g.total_spots - g.offline_seats as total_spots, g.host_seats, g.price_per_person, g.reference, g.title, ${START} as start_at from hosted_games g where g.id = $1 for update`, [id], c);
     if (!g || g.status !== "LIVE") throw new ApiError("NOT_FOUND", "Game not found");
     if (g.start_at.getTime() <= Date.now()) throw new ApiError("CONFLICT", "This game has already started");
     if (g.host_user_id === userId) throw new ApiError("CONFLICT", "You are the host of this game");
@@ -470,7 +470,7 @@ export async function applyHostedCaptured(c: PoolClient, orderId: string, paymen
     return "REFUND_REQUIRED";
   }
   const g = await one<{ status: string; upcoming: boolean; total_spots: number; host_seats: number }>(
-    `select g.status, ${START} > now() as upcoming, g.total_spots, g.host_seats from hosted_games g where g.id = $1 for update`, [p.game_id], c);
+    `select g.status, ${START} > now() as upcoming, g.total_spots - g.offline_seats as total_spots, g.host_seats from hosted_games g where g.id = $1 for update`, [p.game_id], c);
 
   if (p.join_id === null) {
     if (g && g.status === "AWAITING_PAYMENT" && g.upcoming) {
@@ -523,7 +523,7 @@ export async function notifyHostedPaid(orderId: string): Promise<void> {
   if (!j) return;
   await quietly(
     send(j.email, mail(`You're in: ${g.title}`, "Booking confirmed!", "You've paid and your spots are confirmed.", [...base, ["Players", j.names.join(", ")], ["Paid", inr(j.amount)]], { label: "View game", url: `${siteUrl()}/hosting` })),
-    send(g.host_email, mail(`${j.names.length} ${j.names.length === 1 ? "player" : "players"} joined ${g.title}`, "New players joined your game", `${j.names.join(", ")} joined (contact ${j.phone}). ${g.host_seats + Number(g.confirmed_seats)} of ${g.total_spots} spots are now taken.`, base)),
+    send(g.host_email, mail(`${j.names.length} ${j.names.length === 1 ? "player" : "players"} joined ${g.title}`, "New players joined your game", `${j.names.join(", ")} joined (contact ${j.phone}). ${g.host_seats + g.offline_seats + Number(g.confirmed_seats)} of ${g.total_spots} spots are now taken.`, base)),
   );
 }
 

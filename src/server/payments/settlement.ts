@@ -28,7 +28,7 @@ export async function applyCaptured(c: PoolClient, orderId: string, paymentId: s
   const link = await one<{ session_id: number | null }>("select session_id from bookings where id = $1", [p.booking_id], c);
   const game = link?.session_id == null ? null
     : await one<{ status: string; total_spots: number; session_date: string; end_time: string }>(
-      "select status, total_spots, session_date, end_time from game_sessions where id = $1 for update", [link.session_id], c);
+      "select status, total_spots - offline_seats as total_spots, session_date, end_time from game_sessions where id = $1 for update", [link.session_id], c);
   const b = (await one<{ id: string; status: string; reference: string; session_id: number | null; player_count: number | null; lapsed: boolean }>(
     "select id, status, reference, session_id, player_count, hold_expires_at < now() as lapsed from bookings where id = $1 for update", [p.booking_id], c))!;
 
