@@ -14,7 +14,7 @@ const COMMUNITIES = [
   { sport: "Cricket", url: "https://chat.whatsapp.com/Ewq7EvyBiMFAnlCcCi54ZR?s=cl&p=i&iam=2" },
   { sport: "Padel", url: "https://chat.whatsapp.com/I6BSCSk0uO9LvJfvK3HxGg?s=cl&p=i&iam=2" },
   { sport: "Pickleball", url: "https://chat.whatsapp.com/BVJAshPRsWhBuVrR7tRTRD?s=cl&p=i&iam=2" },
-  { sport: "Football", url: "https://chat.whatsapp.com/LwACYr16ifXKExXXNvP14g?s=cl&p=i&iam=2" },
+  { sport: "Football", url: "https://chat.whatsapp.com/IbFpCsgQEbWIEIpQB3BUFj" },
 ] as const;
 
 const PERKS = [
