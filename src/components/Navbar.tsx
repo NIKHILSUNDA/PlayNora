@@ -41,13 +41,16 @@ export default function Navbar() {
     return () => { document.body.style.overflow = prev; document.removeEventListener("keydown", onKey); mq.removeEventListener("change", onMq); };
   }, [open]);
 
+  // Home on a phone: the Christmas artwork already draws the logo and menu button, so these sit invisibly on top of it until the page scrolls.
+  const art = path === "/" && !scrolled && !open;
+
   const item = (i: number) => ({ ["--i" as string]: i }) as React.CSSProperties;
 
   return (
     <nav className="absolute inset-x-0 top-0 z-30 flex items-center justify-between px-[6vw] py-3 text-white max-md:fixed md:items-start" aria-label="Main">
       <span aria-hidden="true" className={`pointer-events-none absolute inset-0 -z-10 bg-[#1a0b2e]/85 shadow-[0_8px_30px_rgba(0,0,0,.35)] backdrop-blur-md transition-opacity duration-300 md:hidden ${scrolled && !open ? "opacity-100" : "opacity-0"}`} />
-      <Link href="/" className="max-md:relative max-md:z-20"><Logo variant="header" className="block h-[52px] w-auto max-md:h-[38px]" /></Link>
-      <button type="button" className="relative z-20 grid h-11 w-11 place-items-center rounded-full border border-white/25 bg-white/5 md:hidden" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls="mobile-menu" onClick={() => setOpen(!open)}>{open ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}</button>
+      <Link href="/" className={`max-md:relative max-md:z-20 ${art ? "max-md:!absolute max-md:left-[4.2vw] max-md:top-[3vw] max-md:h-[10.5vw] max-md:w-[38vw] max-md:opacity-0" : ""}`}><Logo variant="header" className="block h-[52px] w-auto max-md:h-[38px]" /></Link>
+      <button type="button" className={`z-20 grid place-items-center md:hidden ${art ? "absolute right-[5.8vw] top-[4.17vw] h-[10.3vw] w-[10.3vw]" : "relative h-11 w-11"}`} aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls="mobile-menu" onClick={() => setOpen(!open)}>{open ? <X size={20} aria-hidden="true" /> : <Menu size={26} aria-hidden="true" />}</button>
       <div id="mobile-menu" className={`${open ? "nv-open max-md:visible max-md:opacity-100" : "max-md:pointer-events-none max-md:invisible max-md:opacity-0"} nv-panel flex max-md:fixed max-md:inset-0 max-md:z-10 max-md:overflow-hidden max-md:transition-[opacity,visibility] max-md:duration-300 flex-col items-start gap-4 rounded-xl max-md:rounded-none text-[13px] font-medium uppercase md:static md:mt-[11.5px] md:min-h-[44px] md:flex md:flex-row md:items-center md:gap-[clamp(0.75rem,calc(7.5vw_-_46px),8rem)] md:text-[12px] lg:text-[13px] md:bg-transparent md:p-0`}>
         {/* Mobile: the scrolling happens in this wrapper; links fade out under the logo bar instead of overlapping it. md:contents = no effect on desktop. */}
         <div className="max-md:flex max-md:h-full max-md:w-full max-md:flex-col max-md:items-start max-md:gap-4 max-md:overflow-y-auto max-md:overscroll-contain max-md:px-[6vw] max-md:pb-10 max-md:pt-28 max-md:[-webkit-mask-image:linear-gradient(to_bottom,transparent_0,transparent_64px,#000_96px)] max-md:[mask-image:linear-gradient(to_bottom,transparent_0,transparent_64px,#000_96px)] md:contents">

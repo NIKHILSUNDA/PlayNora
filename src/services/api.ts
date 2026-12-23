@@ -132,7 +132,7 @@ export const sessionService = {
 };
 
 export const paymentService = {
-  createOrder: (bookingId: string) => request<PaymentOrder>("/payments", { method: "POST", body: { bookingId } }),
+  createOrder: (bookingId: string, coupon = "") => request<PaymentOrder>("/payments", { method: "POST", body: { bookingId, coupon } }),
   verify: (p: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string }) =>
     request<Booking>("/payments/verify", { method: "POST", body: p }),
 };

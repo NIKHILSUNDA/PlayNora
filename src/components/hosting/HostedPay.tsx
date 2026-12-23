@@ -6,12 +6,15 @@ import { useRequireAuth } from "@/context/AuthContext";
 import { hostingService } from "@/services/hosting";
 import type { HostedGame } from "@/types/hosting";
 import { durationLabel } from "@/lib/hosting";
+import CouponBox from "@/components/CouponBox";
+import { COUPON_CODE, couponDiscount } from "@/lib/coupon";
 import { openCheckout } from "./razorpay";
 import { fmtDay, rupees, shortVenue } from "./ui";
 
 /** The page behind the "Pay now" button in the approval e-mail. Only the host can pay. */
 export default function HostedPay({ id }: { id: string }) {
   const { user, ready } = useRequireAuth();
+  const [coupon, setCoupon] = useState(false);
   const [g, setG] = useState<HostedGame | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -50,9 +53,11 @@ export default function HostedPay({ id }: { id: string }) {
     return <div className="glass space-y-4"><div>{summary}</div><p role="status" className="rounded-xl bg-white/[.05] p-3 text-sm">{msg[g.status] ?? "This game is not awaiting payment."}</p><Link href="/hosting" className="btn">Back to Hosting</Link></div>;
   }
 
+  const off = coupon ? couponDiscount(g.amount ?? 0) : 0;
+
   const pay = async () => {
     setBusy(true); setErr("");
-    const order = await hostingService.createOrder(g.id);
+    const order = await hostingService.createOrder(g.id, coupon ? COUPON_CODE : "");
     if (!order.data) { setErr(order.error ?? "Could not start the payment"); setBusy(false); return; }
     setTestMode(order.data.testMode);
     const co = await openCheckout(order.data);
@@ -67,9 +72,11 @@ export default function HostedPay({ id }: { id: string }) {
       <div className="glass">{summary}<p className="mt-3 text-sm text-white/70">Your group: {(g.hostPlayers ?? []).join(", ")}</p><p className="mt-4 rounded-xl bg-white/[.05] p-3 text-xs text-white/65">Once paid, your game goes live on PlayNora and other players can join it.</p></div>
       <div className="glass">
         <div className="flex justify-between text-sm"><span>{rupees(g.pricePerPerson)} × {g.hostSeats ?? 1} {(g.hostSeats ?? 1) === 1 ? "player" : "players"}</span><span>{rupees(g.amount ?? 0)}</span></div>
-        <div className="mb-4 mt-3 flex justify-between border-t border-white/20 pt-3 text-lg font-extrabold"><span>Total</span><span>{rupees(g.amount ?? 0)}</span></div>
+        {coupon && <div className="flex justify-between text-sm text-green-300"><span>Coupon discount</span><span>−{rupees(off)}</span></div>}
+        <CouponBox applied={coupon} onChange={setCoupon} />
+        <div className="mb-4 mt-3 flex justify-between border-t border-white/20 pt-3 text-lg font-extrabold"><span>Total</span><span>{rupees((g.amount ?? 0) - off)}</span></div>
         {err && <p role="alert" className="mb-3 text-sm text-red-300">{err}</p>}
-        <button className="btn w-full" onClick={pay} disabled={busy}>{busy ? "Processing…" : `🔒 Pay ${rupees(g.amount ?? 0)}`}</button>
+        <button className="btn w-full" onClick={pay} disabled={busy}>{busy ? "Processing…" : `🔒 Pay ${rupees((g.amount ?? 0) - off)}`}</button>
         {g.payBy && <p className="mt-3 text-xs text-amber-300">Pay before {new Date(g.payBy).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true })} IST, or the request expires.</p>}
         <p className="mt-2 text-xs text-white/70">Payments are processed securely by Razorpay.{testMode && " Test Mode: no real money is charged."}</p>
       </div>

@@ -182,3 +182,13 @@ body{@apply bg-ink text-white font-sans antialiased}
 .jg-pop{animation:jg-up .2s cubic-bezier(.2,.8,.2,1) both;will-change:transform,opacity}
 html.jg-open :not(.jg-layer):not(.jg-layer *){animation-play-state:paused !important}
 @media (prefers-reduced-motion:reduce){.jg-fade,.jg-pop{animation:none}}
+
+/* Christmas hero */
+.xm-moon,.xm-tw,.xm-snow{position:absolute;pointer-events:none;border-radius:50%}
+.xm-moon{left:34.58%;top:36.95%;width:31.94%;aspect-ratio:1;mix-blend-mode:screen;background:radial-gradient(closest-side,transparent 40%,#fff3c438 62%,transparent);animation:xm-moon 3s ease-in-out infinite}
+.xm-tw{aspect-ratio:1;translate:-50% -50%;background:radial-gradient(#fff 8%,#ffd766aa 30%,transparent 70%);animation:xm-tw 2.2s ease-in-out infinite}
+.xm-st{border-radius:0;background:#fff6cf;clip-path:polygon(50% 0,58% 42%,100% 50%,58% 58%,50% 100%,42% 58%,0 50%,42% 42%)}
+.xm-snow{top:-2%;width:4px;height:4px;background:#fff;opacity:.7;animation:xm-fall linear infinite}
+@keyframes xm-moon{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes xm-tw{0%,100%{opacity:.1;scale:.5}50%{opacity:1;scale:1.1}}
+@keyframes xm-fall{to{top:102%;translate:30px 0}}

@@ -1,6 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import CouponBox from "@/components/CouponBox";
+import { COUPON_CODE, couponDiscount } from "@/lib/coupon";
 import { useRequireAuth } from "@/context/AuthContext";
 import { fmtDate, fmtMoney, fmtTime } from "@/lib/format";
 import { bookingService, paymentService } from "@/services/api";
@@ -35,6 +37,7 @@ export default function Checkout({ venue, bookingId }: { venue: Venue; bookingId
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [coupon, setCoupon] = useState(false);
   const [testMode, setTestMode] = useState(false);
 
   useEffect(() => {
@@ -44,7 +47,7 @@ export default function Checkout({ venue, bookingId }: { venue: Venue; bookingId
     bookingService.get(bookingId).then((r) => {
       if (!alive) return;
       if (r.data?.status === "CONFIRMED") { router.replace(`/confirmed?booking=${r.data.id}`); return; }
-      setBooking(r.data); setErr(r.data ? "" : r.error ?? "Booking not found"); setLoading(false);
+      setBooking(r.data); if (r.data) setCoupon(r.data.total < r.data.venueAmount + r.data.platformFee); setErr(r.data ? "" : r.error ?? "Booking not found"); setLoading(false);
     });
     return () => { alive = false; };
   }, [ready, user, bookingId, router]);
@@ -54,9 +57,12 @@ export default function Checkout({ venue, bookingId }: { venue: Venue; bookingId
   if (!booking || booking.venue.id !== venue.id) return <div className="glass text-center">{err || "Please choose a date and slot first."} {back}</div>;
   if (booking.status !== "PENDING_PAYMENT") return <div className="glass text-center">This slot hold has expired. Please select the slot again. {back}</div>;
 
+  const off = coupon ? couponDiscount(booking.venueAmount) : 0;
+  const total = booking.venueAmount + booking.platformFee - off;
+
   const pay = async () => {
     setBusy(true); setErr("");
-    const order = await paymentService.createOrder(booking.id);
+    const order = await paymentService.createOrder(booking.id, coupon ? COUPON_CODE : "");
     if (!order.data) { setErr(order.error ?? "Could not start the payment"); setBusy(false); return; }
     const o: PaymentOrder = order.data;
     setTestMode(o.testMode);
@@ -95,7 +101,9 @@ export default function Checkout({ venue, bookingId }: { venue: Venue; bookingId
         )}
         <div className="mt-3 flex justify-between text-sm"><span>{booking.session && booking.players ? `Entry fee (${fmtMoney(booking.session.fee)} × ${booking.players.length})` : "Venue Booking"}</span><span>{fmtMoney(booking.venueAmount)}</span></div>
         {booking.platformFee > 0 && <div className="flex justify-between py-2 text-sm"><span>Platform Fee</span><span>{fmtMoney(booking.platformFee)}</span></div>}
-        <div className="mb-4 flex justify-between border-t border-white/20 pt-3 text-lg font-extrabold"><span>Total</span><span>{fmtMoney(booking.total)}</span></div>
+        {coupon && <div className="flex justify-between text-sm text-green-300"><span>Coupon discount</span><span>−{fmtMoney(off)}</span></div>}
+        <CouponBox applied={coupon} onChange={setCoupon} />
+        <div className="mb-4 flex justify-between border-t border-white/20 pt-3 text-lg font-extrabold"><span>Total</span><span>{fmtMoney(total)}</span></div>
         {err && <p role="alert" className="mb-3 text-sm text-red-300">{err}</p>}
         <button className="btn w-full" onClick={pay} disabled={busy}>{busy ? "Processing…" : "🔒 Pay Now"}</button>
         <p className="mt-3 text-xs text-white/70">Slot held until {fmtTime(booking.holdExpiresAt)}. Payments are processed securely by Razorpay.{testMode && " Test Mode: no real money is charged."}</p>

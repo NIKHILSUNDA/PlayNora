@@ -37,7 +37,7 @@ export interface CreateHostedInput {
   /** Names of everyone the host brings, host first. Its length is the number of seats the host pays for. */ players: string[];
   title: string; level: string; description: string; hostPhone: string;
 }
-export interface JoinHostedInput { phone: string; names: string[] }
+export interface JoinHostedInput { phone: string; names: string[]; coupon?: string }
 
 /** Razorpay checkout data for a host payment (joinId absent) or a join payment. */
 export interface HostedPaymentOrder {
