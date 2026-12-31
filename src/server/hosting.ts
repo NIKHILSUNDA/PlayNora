@@ -1,4 +1,3 @@
-import { priceLocked, quote } from "./coupon";
 import { randomInt, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -333,28 +332,25 @@ export async function cancelOwnHosted(userId: string, id: number): Promise<Hoste
 // ---------------------------------------------------------------------------------------------------------------------
 // Razorpay orders (host payment or join payment). Same verified-signature + webhook approach as booking payments.
 // ---------------------------------------------------------------------------------------------------------------------
-async function openOrder(o: { userId: string; gameId: number; joinId: number | null; reference: string; receipt: string; amount: number; description: string; coupon?: string }): Promise<HostedPaymentOrder> {
+async function openOrder(o: { userId: string; gameId: number; joinId: number | null; reference: string; receipt: string; amount: number; description: string }): Promise<HostedPaymentOrder> {
   const user = await one<{ full_name: string; email: string }>("select full_name, email from users where id = $1", [o.userId]);
   if (!user) throw new ApiError("UNAUTHORIZED", "Account not found");
-  const q = quote(o.amount, o.coupon);
-  const amount = (toPaise(o.amount) - toPaise(q.discount)) / 100;
-  const paise = toPaise(amount);
+  const paise = toPaise(o.amount);
   const respond = (paymentId: string, orderId: string): HostedPaymentOrder => ({
     paymentId, orderId, keyId: gateway.keyId(), amount: paise, currency: "INR", gameId: String(o.gameId), ...(o.joinId ? { joinId: String(o.joinId) } : {}),
     reference: o.reference, testMode: gateway.isTestMode(), customerName: user.full_name, customerEmail: user.email, description: o.description,
   });
   const existingSql = o.joinId === null
-    ? ["select id, provider_order_id, amount from hosted_game_payments where game_id = $1 and join_id is null and status = 'CREATED'", [o.gameId]] as const
-    : ["select id, provider_order_id, amount from hosted_game_payments where join_id = $1 and status = 'CREATED'", [o.joinId]] as const;
-  const open = await one<{ id: string; provider_order_id: string; amount: number }>(existingSql[0], [...existingSql[1]]);
-  if (open && toPaise(open.amount) !== paise) throw priceLocked();
+    ? ["select id, provider_order_id from hosted_game_payments where game_id = $1 and join_id is null and status = 'CREATED'", [o.gameId]] as const
+    : ["select id, provider_order_id from hosted_game_payments where join_id = $1 and status = 'CREATED'", [o.joinId]] as const;
+  const open = await one<{ id: string; provider_order_id: string }>(existingSql[0], [...existingSql[1]]);
   if (open) return respond(open.id, open.provider_order_id);
 
   const order = await gateway.createOrder(paise, "INR", o.receipt, { hostedGameId: String(o.gameId), ...(o.joinId ? { joinId: String(o.joinId) } : {}), reference: o.reference });
   const paymentId = randomUUID();
   try {
-    await exec("insert into hosted_game_payments (id, game_id, join_id, provider_order_id, amount, currency, status, coupon_code, discount_amount) values ($1, $2, $3, $4, $5, 'INR', 'CREATED', $6, $7)",
-      [paymentId, o.gameId, o.joinId, order.id, amount.toFixed(2), q.code, q.discount.toFixed(2)]);
+    await exec("insert into hosted_game_payments (id, game_id, join_id, provider_order_id, amount, currency, status) values ($1, $2, $3, $4, $5, 'INR', 'CREATED')",
+      [paymentId, o.gameId, o.joinId, order.id, o.amount.toFixed(2)]);
     return respond(paymentId, order.id);
   } catch (e) {
     if (!isUniqueViolation(e)) throw e;
@@ -365,21 +361,20 @@ async function openOrder(o: { userId: string; gameId: number; joinId: number | n
 }
 
 /** The host pays for their own group once the admin has approved the game. */
-export async function createHostedOrder(userId: string, id: number, coupon = ""): Promise<HostedPaymentOrder> {
+export async function createHostedOrder(userId: string, id: number): Promise<HostedPaymentOrder> {
   await expireHosted();
   const g = await one<Row>(`${SELECT} where g.id = $1`, [id]);
   if (!g || g.host_user_id !== userId) throw new ApiError("NOT_FOUND", "Game not found");
   if (g.status === "LIVE") throw new ApiError("BOOKING_NOT_PAYABLE", "This game is already paid and live");
   if (g.status === "EXPIRED" || (g.status === "AWAITING_PAYMENT" && g.pay_by && g.pay_by.getTime() < Date.now())) throw new ApiError("BOOKING_EXPIRED", "The payment window for this game has closed. Please create the game again.");
   if (g.status !== "AWAITING_PAYMENT") throw new ApiError("BOOKING_NOT_PAYABLE", "This game is not awaiting payment");
-  return openOrder({ userId, gameId: g.id, joinId: null, reference: g.reference, receipt: g.reference, coupon, amount: g.amount, description: `${g.title} · ${venueName(g.venue_name)}` });
+  return openOrder({ userId, gameId: g.id, joinId: null, reference: g.reference, receipt: g.reference, amount: g.amount, description: `${g.title} · ${venueName(g.venue_name)}` });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Joining a live game: choose seats, name every player, pay for them. Seats are held while the joiner pays.
 // ---------------------------------------------------------------------------------------------------------------------
 export const joinSchema = z.object({
-  coupon: z.string().max(24).optional(),
   phone: z.string({ required_error: "Enter your mobile number" }).trim().regex(PHONE_RULE, "Enter a valid mobile number"),
   names: z.array(personName, { required_error: "Enter the players' names" }).min(1, "Add at least one player").max(MAX_SEATS_PER_JOIN, `You can book up to ${MAX_SEATS_PER_JOIN} seats at once`),
 });
@@ -413,7 +408,7 @@ export async function startJoin(userId: string, id: number, input: z.infer<typeo
   });
 
   try {
-    return await openOrder({ coupon: input.coupon, userId, gameId: id, joinId: hold.joinId, reference: hold.reference, receipt: `${hold.reference}-J${hold.joinId}`, amount: hold.amount,
+    return await openOrder({ userId, gameId: id, joinId: hold.joinId, reference: hold.reference, receipt: `${hold.reference}-J${hold.joinId}`, amount: hold.amount,
       description: `${hold.title} · ${names.length} ${names.length === 1 ? "player" : "players"}` });
   } catch (e) {
     await exec("update hosted_game_joins set status = 'CANCELLED', updated_at = now() where id = $1 and status = 'PENDING_PAYMENT'", [hold.joinId]);

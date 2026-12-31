@@ -10,6 +10,5 @@ import { createHostedOrder } from "@/server/hosting";
 export const POST = route(async (req, { params }: { params: { id: string } }) => {
   await rateLimit(req, "payment");
   const user = await requireUser(req);
-  const b = (await req.json().catch(() => ({}))) as { coupon?: unknown };
-  return ok(await createHostedOrder(user.id, intParam(params.id), typeof b.coupon === "string" ? b.coupon : ""), 201);
+  return ok(await createHostedOrder(user.id, intParam(params.id)), 201);
 });

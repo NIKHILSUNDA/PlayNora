@@ -11,6 +11,6 @@ import { body } from "@/server/validate";
 export const POST = route(async (req) => {
   await rateLimit(req, "payment");
   const user = await requireUser(req);
-  const b = await body(req, z.object({ bookingId: z.string({ required_error: "bookingId is required" }), coupon: z.string().max(24).optional() }));
-  return ok(await createOrder(user.id, uuidParam(b.bookingId, "bookingId"), b.coupon), 201);
+  const b = await body(req, z.object({ bookingId: z.string({ required_error: "bookingId is required" }) }));
+  return ok(await createOrder(user.id, uuidParam(b.bookingId, "bookingId")), 201);
 });

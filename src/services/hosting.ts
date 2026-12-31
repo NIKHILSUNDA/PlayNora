@@ -13,6 +13,6 @@ export const hostingService = {
   join: (id: string, b: JoinHostedInput) => apiRequest<HostedPaymentOrder>(`/hosting/games/${encodeURIComponent(id)}/join`, { method: "POST", body: b }),
   cancelJoin: (joinId: string) => apiRequest<{ refunded: boolean }>(`/hosting/joins/${encodeURIComponent(joinId)}/cancel`, { method: "POST" }),
   cancel: (id: string) => apiRequest<HostedGame>(`/hosting/games/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
-  createOrder: (id: string, coupon = "") => apiRequest<HostedPaymentOrder>(`/hosting/games/${encodeURIComponent(id)}/pay`, { method: "POST", body: { coupon } }),
+  createOrder: (id: string) => apiRequest<HostedPaymentOrder>(`/hosting/games/${encodeURIComponent(id)}/pay`, { method: "POST" }),
   verify: (b: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string }) => apiRequest<HostedGame>("/hosting/verify", { method: "POST", body: b }),
 };

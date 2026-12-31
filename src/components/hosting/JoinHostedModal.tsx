@@ -5,8 +5,6 @@ import { useAuth } from "@/context/AuthContext";
 import { MAX_SEATS_PER_JOIN } from "@/lib/hosting";
 import { hostingService } from "@/services/hosting";
 import type { HostedGame } from "@/types/hosting";
-import CouponBox from "@/components/CouponBox";
-import { COUPON_CODE, couponDiscount } from "@/lib/coupon";
 import { openCheckout } from "./razorpay";
 import { Err, fmtDay, PHONE_RE, PhoneInput, PlayerNames, resize, rupees, Sheet, shortVenue, Stepper, tenDigits } from "./ui";
 
@@ -14,7 +12,6 @@ import { Err, fmtDay, PHONE_RE, PhoneInput, PlayerNames, resize, rupees, Sheet, 
 export default function JoinHostedModal({ game: g, onClose, onJoined }: { game: HostedGame; onClose: () => void; onJoined: (g: HostedGame) => void }) {
   const { user } = useAuth();
   const maxSeats = Math.max(1, Math.min(g.spotsLeft, MAX_SEATS_PER_JOIN));
-  const [coupon, setCoupon] = useState(false);
   const [names, setNames] = useState<string[]>([user?.fullName ?? ""]);
   const [phone, setPhone] = useState(tenDigits(user?.phone));
   const [tried, setTried] = useState(false);
@@ -30,7 +27,7 @@ export default function JoinHostedModal({ game: g, onClose, onJoined }: { game: 
     setTried(true); setErr("");
     if (names.some((n) => n.trim().length < 2) || !PHONE_RE.test(phone)) return;
     setBusy(true);
-    const order = await hostingService.join(g.id, { phone: `+91${phone}`, names: names.map((n) => n.trim()), coupon: coupon ? COUPON_CODE : "" });
+    const order = await hostingService.join(g.id, { phone: `+91${phone}`, names: names.map((n) => n.trim()) });
     if (!order.data) { setBusy(false); setErr(order.fieldErrors ? Object.values(order.fieldErrors)[0] : order.error ?? "Could not reserve your seats. Please try again."); return; }
     const co = await openCheckout(order.data);
     if (!co.ok) { setBusy(false); setErr(co.error); return; }
@@ -43,7 +40,7 @@ export default function JoinHostedModal({ game: g, onClose, onJoined }: { game: 
   return (
     <Sheet id="join-hosted-title" title={`Join ${g.title}`} onClose={onClose} footer={<>
       {err && <p role="alert" className="mb-3 text-sm text-red-300">{err}</p>}
-      <button type="submit" form="join-hosted-form" disabled={busy || g.spotsLeft <= 0} className="btn w-full">{busy ? "Processing…" : `🔒 Pay ${rupees(total - (coupon ? couponDiscount(total) : 0))} & join`}</button>
+      <button type="submit" form="join-hosted-form" disabled={busy || g.spotsLeft <= 0} className="btn w-full">{busy ? "Processing…" : `🔒 Pay ${rupees(total)} & join`}</button>
     </>}>
       <form id="join-hosted-form" onSubmit={pay} noValidate className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
         <div className="rounded-xl bg-white/[.05] p-3.5 text-sm">
@@ -71,9 +68,7 @@ export default function JoinHostedModal({ game: g, onClose, onJoined }: { game: 
 
         <div className="rounded-xl bg-white/[.05] p-3.5 text-sm">
           <div className="flex justify-between"><span className="text-white/70">{rupees(g.pricePerPerson)} × {seats} {seats === 1 ? "player" : "players"}</span><span>{rupees(total)}</span></div>
-          {coupon && <div className="flex justify-between text-sm text-green-300"><span>Coupon discount</span><span>−{rupees(couponDiscount(total))}</span></div>}
-        <CouponBox applied={coupon} onChange={setCoupon} />
-          <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total</span><span>{rupees(total - (coupon ? couponDiscount(total) : 0))}</span></div>
+          <div className="mt-3 flex justify-between border-t border-white/15 pt-3 text-base font-extrabold"><span>Total</span><span>{rupees(total)}</span></div>
           <p className="mt-2 text-xs text-white/55">Your seats are held for a few minutes while you pay. Payments are processed securely by Razorpay. The host receives your name and number.</p>
         </div>
       </form>
